@@ -6,6 +6,9 @@ set -euo pipefail
 find "$BUILDROOT/usr/lib/modules" -name '*.ko*' -printf '%f\n' \
     | sed -E 's/\.ko(\.[a-z0-9]+)?$//' | sort -u > "$OUTPUTDIR/modules.txt"
 
+# Which module needs which, so CI can name what pulled a radio stack back in.
+cat "$BUILDROOT"/usr/lib/modules/*/modules.dep > "$OUTPUTDIR/modules.dep" 2>/dev/null || : > "$OUTPUTDIR/modules.dep"
+
 # /usr/lib/systemd too: some tools (systemd-sysupdate on some versions) live there.
 find "$BUILDROOT/usr/bin" "$BUILDROOT/usr/lib/systemd" -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' \
     | sort -u > "$OUTPUTDIR/binaries.txt"

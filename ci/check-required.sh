@@ -36,6 +36,12 @@ done
 for mod in btusb cfg80211 mac80211; do
     if grep -qx "$mod" "$out/modules.txt"; then
         echo "required: radio module $mod should not be in the image" >&2
+        # Name the kept modules that need it (mkosi adds dependencies back).
+        if [[ -s $out/modules.dep ]]; then
+            grep -E "[ /]${mod}\.ko(\.[a-z0-9]+)?( |$)" "$out/modules.dep" \
+                | sed -E 's/:.*//; s|.*/||; s/\.ko(\.[a-z0-9]+)?$//' \
+                | sed "s/^/required:   needed by /" >&2 || true
+        fi
         status=1
     fi
 done
