@@ -10,4 +10,9 @@ find "$BUILDROOT/usr/lib/modules" -name '*.ko*' -printf '%f\n' \
 find "$BUILDROOT/usr/bin" "$BUILDROOT/usr/lib/systemd" -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' \
     | sort -u > "$OUTPUTDIR/binaries.txt"
 
+# VA-API drivers (GPU video decoding), e.g. i965_drv_video.so, iHD_drv_video.so.
+if [[ -d $BUILDROOT/usr/lib/dri ]]; then
+    find "$BUILDROOT/usr/lib/dri" -maxdepth 1 -name '*_drv_video.so' -printf '%f\n' | sort -u
+fi > "$OUTPUTDIR/va-drivers.txt"
+
 du -sb "$BUILDROOT/usr" | cut -f1 > "$OUTPUTDIR/usr-bytes.txt"

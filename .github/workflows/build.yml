@@ -85,6 +85,8 @@ jobs:
             mkosi.output/package-versions.txt
             mkosi.output/licenses.tsv
             mkosi.output/modules.txt
+            mkosi.output/binaries.txt
+            mkosi.output/va-drivers.txt
             mkosi.output/usr-bytes.txt
             LICENSES.md
             boot-test.log

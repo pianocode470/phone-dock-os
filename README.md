@@ -71,6 +71,22 @@ or run `mkosi burn /dev/sdX` after a local build (check the device with `lsblk`
 first: the whole stick is overwritten). On first boot the stick partitions the
 rest of itself; after that it updates on its own.
 
+## Set up the phone (once)
+
+All in Settings, with Developer options turned on:
+
+1. **USB debugging** on. The first time you plug in, tap **Allow** and tick
+   **Always allow from this computer**. The stick keeps its key across updates.
+2. **Disable adb authorization timeout** on. Otherwise Android forgets the
+   stick after about a week without use and asks again.
+3. **Default USB configuration: USB tethering.** The stick gets its network
+   straight away, and the phone does not switch USB modes in the middle of a
+   session (which would restart it).
+4. **Auto Blocker** (Security and privacy) off: it blocks USB debugging.
+
+During a session, left Alt and the Windows/Command key go to DeX. scrcpy's
+own shortcuts use right Ctrl or right Command.
+
 ## Licensing
 
 Apache-2.0 (see LICENSE), except the files marked "adapted from

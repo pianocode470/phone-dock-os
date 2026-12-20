@@ -9,7 +9,8 @@ approved=allowlist.txt
 
 [[ -s $installed ]] || { echo "missing $installed (did the build run?)" >&2; exit 1; }
 
-if diff -u <(grep -v '^#' "$approved" | sed '/^$/d' | sort) "$installed"; then
+# Both sides sorted the same way (byte order), so locale never matters.
+if diff -u <(grep -v '^#' "$approved" | sed '/^$/d' | LC_ALL=C sort) <(LC_ALL=C sort "$installed"); then
     echo "allowlist: installed packages match allowlist.txt ($(wc -l < "$installed") packages)"
     exit 0
 fi
