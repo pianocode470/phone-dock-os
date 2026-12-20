@@ -1,4 +1,30 @@
 # Packages whose Arch license field is "custom" or LicenseRef-*, reviewed by
 # hand and confirmed to allow commercial use. One per line:
 #   <package> <short note on what the license is>
-# Empty until the first build shows which packages need a review.
+# Reviewed 2026-12-20 (first full build).
+gsm               TU Berlin license: any use permitted if the notice is kept; 2009 addendum is ISC-style
+hidapi            choice of GPL-3.0, BSD or the original HIDAPI license; BSD/HIDAPI apply
+iana-etc          IANA protocol and port registry data; no copyright restrictions
+icu               Unicode-3.0 (MIT-style), BSD-2/3-Clause, NAIST-2003; all permissive
+krb5              MIT Kerberos license (MIT/BSD-style)
+l-smash           ISC
+leancrypto        choice of GPL-2.0-or-later or BSD-3-Clause; BSD applies
+libbsd            collection of BSD, ISC and MIT-style licenses (some old 4-clause BSD)
+libgcrypt         LGPL-2.1-or-later plus permissive pieces; OCB patents abandoned to the public domain in 2021
+libglvnd          MIT-style
+libmodplug        public domain
+libpciaccess      MIT/X11-style
+libsodium         ISC
+libsoxr           LGPL-2.1 plus permissive notices on some files
+libunibreak       zlib
+libvpx            BSD-3-Clause plus Google's royalty-free patent grant
+libxext           MIT/X11-style
+lmdb              OpenLDAP Public License 2.8 (BSD-style)
+popt              MIT-style (X Consortium)
+sqlite            public domain
+svt-av1           BSD-3-Clause plus the AOMedia royalty-free patent license (lost only by suing over AV1 patents)
+tzdata            public domain
+util-linux        GPL/LGPL with BSD, ISC and public-domain pieces; UC's BSD advertising clause was rescinded in 1999
+util-linux-libs   same as util-linux
+xkeyboard-config  MIT/X11-style
+xz                0BSD and public domain; some tools GPL/LGPL
