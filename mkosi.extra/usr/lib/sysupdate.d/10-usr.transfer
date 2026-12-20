@@ -1,0 +1,22 @@
+# Download the new /usr partition into the spare slot.
+# Verify= defaults to yes: sysupdate refuses the download unless SHA256SUMS
+# carries a valid signature from the key in /usr/lib/systemd/import-pubring.gpg.
+# SPDX-License-Identifier: LGPL-2.1-or-later (adapted from systemd/particleos)
+
+[Transfer]
+ProtectVersion=%A
+
+[Source]
+Type=url-file
+# Releases of github.com/pianocode470/phone-dock-os.
+# Whether GitHub's release download URLs work here is an open item.
+Path=https://github.com/pianocode470/phone-dock-os/releases/latest/download/
+MatchPattern=%M_@v_%a.usr-%a.@u.raw.zst
+
+[Target]
+Type=partition
+Path=auto
+MatchPattern=%M_@v
+MatchPartitionType=usr
+PartitionFlags=0
+ReadOnly=1

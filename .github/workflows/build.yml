@@ -1,0 +1,91 @@
+# Builds Phone Dock OS, runs every check, and publishes a signed release when
+# the weekly build (or a manual run) produces something new.
+# Pushes and pull requests run the build and checks only, never publish.
+name: build
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: write   # needed to create releases
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Third-party actions are pinned to full commit hashes.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: systemd/mkosi@ecf7f5702bb2052b7a69cab3fe7d37bc3b9ad77b # v27.1
+
+      - name: Set image version
+        run: echo "VERSION=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_ENV"
+
+      - name: Check the update signing key is in the image
+        run: test -s mkosi.extra/usr/lib/systemd/import-pubring.gpg
+
+      - name: Build image
+        run: mkosi --image-version="$VERSION" --force build
+
+      - name: Package allowlist
+        run: ci/check-allowlist.sh
+
+      - name: License manifest
+        run: ci/check-licenses.sh
+
+      - name: Required pieces present, radios absent
+        run: ci/check-required.sh
+
+      - name: Size budget
+        run: ci/check-size.sh
+
+      - name: Boot test in a UEFI VM
+        run: ci/boot-test.sh
+
+      - name: Anything new since the latest release?
+        id: fingerprint
+        run: ci/fingerprint.sh >> "$GITHUB_OUTPUT"
+
+      - name: Sign and publish
+        if: >-
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+          && steps.fingerprint.outputs.changed == 'true'
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          SIGNING_KEY_PASSPHRASE: ${{ secrets.RELEASE_SIGNING_KEY_PASSPHRASE }}
+          SIGNING_KEY_ID: ${{ vars.RELEASE_SIGNING_KEY_ID }}
+        run: |
+          echo "$SIGNING_KEY" | gpg --batch --import
+          printf '%s' "$SIGNING_KEY_PASSPHRASE" | ci/publish.sh
+          gh release create "v$VERSION" publish/* \
+            --title "Phone Dock OS $VERSION" \
+            --notes "Weekly build. Packages and licenses: LICENSES.md."
+
+      # Always keep the build reports, even when a check fails: the first run
+      # fails at the allowlist on purpose, and packages.txt is what you review.
+      - name: Upload build reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: build-reports
+          path: |
+            mkosi.output/packages.txt
+            mkosi.output/package-versions.txt
+            mkosi.output/licenses.tsv
+            mkosi.output/modules.txt
+            mkosi.output/usr-bytes.txt
+            LICENSES.md
+            boot-test.log
+          if-no-files-found: ignore

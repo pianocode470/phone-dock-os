@@ -1,0 +1,25 @@
+# Download the new unified kernel image into the ESP with boot counting:
+# it gets 3 tries, and systemd-boot falls back to the previous one if all
+# 3 fail before systemd-bless-boot marks it good.
+# SPDX-License-Identifier: LGPL-2.1-or-later (adapted from systemd/particleos)
+
+[Transfer]
+ProtectVersion=%A
+
+[Source]
+Type=url-file
+# Releases of github.com/pianocode470/phone-dock-os.
+Path=https://github.com/pianocode470/phone-dock-os/releases/latest/download/
+MatchPattern=%M_@v_%a.efi
+
+[Target]
+Type=regular-file
+Path=/EFI/Linux
+PathRelativeTo=boot
+MatchPattern=%M_@v_%a+@l-@d.efi \
+             %M_@v_%a+@l.efi \
+             %M_@v_%a.efi
+Mode=0644
+TriesLeft=3
+TriesDone=0
+InstancesMax=2

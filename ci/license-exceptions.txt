@@ -1,0 +1,4 @@
+# Packages whose Arch license field is "custom" or LicenseRef-*, reviewed by
+# hand and confirmed to allow commercial use. One per line:
+#   <package> <short note on what the license is>
+# Empty until the first build shows which packages need a review.

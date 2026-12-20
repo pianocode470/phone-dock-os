@@ -1,0 +1,15 @@
+[Unit]
+Description=Phone dock: confirm this version started correctly
+Documentation=file:/usr/lib/phone-dock/health-check
+# Part of boot assessment: systemd-bless-boot only marks a newly installed
+# version good once boot-complete.target is reached, which needs this check.
+After=getty@tty1.service systemd-user-sessions.service
+Before=boot-complete.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/phone-dock/health-check
+
+[Install]
+RequiredBy=boot-complete.target

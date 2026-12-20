@@ -1,0 +1,10 @@
+# Local test builds only: copy to mkosi.local.conf (ignored by git) to get a
+# root shell on the VM's serial console when debugging with `mkosi vm`.
+# Never use this for an image that goes on a real stick.
+[Content]
+RootPassword=hashed:
+
+[Runtime]
+Credentials=
+        tty.serial.hvc0.agetty.autologin=root
+        tty.serial.hvc0.login.noauth=yes

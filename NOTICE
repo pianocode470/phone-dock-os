@@ -1,0 +1,12 @@
+Phone Dock OS adapts configuration from ParticleOS
+(https://github.com/systemd/particleos), licensed LGPL-2.1-or-later.
+
+Adapted files carry an SPDX header saying so:
+  mkosi.repart/00-esp.conf, mkosi.repart/10-usr.conf
+  mkosi.extra/usr/lib/repart.d/*.conf
+  mkosi.extra/usr/lib/sysupdate.d/*.transfer
+  mkosi.extra/usr/lib/tmpfiles.d/etc.conf
+  mkosi.postinst.d/20-pam.sh.chroot
+  mkosi.finalize.d/10-factory-etc.sh
+
+The full license text is at https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt

@@ -1,0 +1,11 @@
+[Unit]
+Description=Phone dock: recheck for updates while tethered
+
+# The udev rule starts the check when tethering connects. This timer covers
+# a phone that joins Wi-Fi later in the session.
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

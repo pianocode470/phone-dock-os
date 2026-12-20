@@ -1,0 +1,13 @@
+#!/bin/bash
+# List what ended up in the final tree, after module filtering and
+# RemoveFiles=, so CI can check the required pieces are present.
+set -euo pipefail
+
+find "$BUILDROOT/usr/lib/modules" -name '*.ko*' -printf '%f\n' \
+    | sed -E 's/\.ko(\.[a-z0-9]+)?$//' | sort -u > "$OUTPUTDIR/modules.txt"
+
+# /usr/lib/systemd too: some tools (systemd-sysupdate on some versions) live there.
+find "$BUILDROOT/usr/bin" "$BUILDROOT/usr/lib/systemd" -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' \
+    | sort -u > "$OUTPUTDIR/binaries.txt"
+
+du -sb "$BUILDROOT/usr" | cut -f1 > "$OUTPUTDIR/usr-bytes.txt"

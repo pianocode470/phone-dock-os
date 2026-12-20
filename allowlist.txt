@@ -1,0 +1,21 @@
+# Approved packages: the FULL installed set, dependencies included, one per line.
+# CI fails if the build installs anything not listed here or misses anything
+# listed. Until the first build runs, this holds only the top-level packages
+# from mkosi.conf, so the first CI run will fail and print the complete list
+# for review. After reviewing it, replace the list below with packages.txt
+# from that run.
+alsa-lib
+android-tools
+bash
+ca-certificates
+cage
+coreutils
+e2fsprogs
+ffmpeg
+gnupg
+linux-lts
+mesa
+scrcpy
+sdl2-compat
+systemd
+util-linux

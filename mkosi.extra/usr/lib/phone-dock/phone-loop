@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Phone dock waiting screen and launcher (v2).
+# Runs as the kiosk user's login shell on tty1: the waiting screen is plain
+# console text, and cage starts only while a phone session runs.
+#
+#   Plug in the phone  -> DeX opens full screen (once per plug-in)
+#   Unplug             -> back to the waiting screen
+#   D / M              -> DeX or mirror mode for the next session
+#   Power button       -> shut down (handled by systemd-logind)
+set -u
+
+# Optional overrides for testing, kept on the writable root partition:
+#   MODE=dex|mirror   DPI=200   MAX_FPS=30
+CONF=/etc/phone-dock.conf
+MODE=dex
+DPI=""
+MAX_FPS=""
+# shellcheck source=/dev/null
+[[ -r $CONF ]] && . "$CONF"
+
+export SDL_VIDEODRIVER=wayland   # scrcpy talks to cage directly, no X layer
+export SDL_AUDIODRIVER=alsa      # no sound server
+
+# Ctrl+C or Ctrl+Z must not drop the kiosk to a dead console.
+trap '' INT QUIT TSTP
+
+# Native resolution of the first connected display, e.g. 1920x1080.
+native_res() {
+    local status mode
+    for status in /sys/class/drm/card*-*/status; do
+        [[ -r $status && $(<"$status") == connected ]] || continue
+        mode=$(head -n1 "${status%status}modes" 2>/dev/null)
+        if [[ $mode =~ ^([0-9]+x[0-9]+) ]]; then
+            echo "${BASH_REMATCH[1]}"
+            return
+        fi
+    done
+    echo 1280x800
+}
+
+# DeX scale from screen height: 200 at 900 lines (tested on a 1440x900
+# MacBook Air), clamped to 140-320.
+pick_dpi() {
+    local height=${1#*x} dpi
+    dpi=$(( height * 200 / 900 ))
+    (( dpi < 140 )) && dpi=140
+    (( dpi > 320 )) && dpi=320
+    echo "$dpi"
+}
+
+# Weak CPUs decode the video in software: cap the frame rate on dual cores.
+pick_fps() {
+    if (( $(nproc) <= 2 )); then echo 30; else echo 60; fi
+}
+
+RES=$(native_res)
+DPI=${DPI:-$(pick_dpi "$RES")}
+MAX_FPS=${MAX_FPS:-$(pick_fps)}
+
+connected() { [[ $(adb get-state 2>/dev/null) == device ]]; }
+
+run_phone() {
+    local args=(--fullscreen --max-fps="$MAX_FPS")
+    if [[ $MODE == dex ]]; then
+        args+=(--new-display="$RES/$DPI")
+    else
+        args+=(--turn-screen-off)
+    fi
+    cage -- scrcpy "${args[@]}"
+    last=""   # repaint the waiting screen after cage hands the console back
+}
+
+update_line() {
+    if [[ -e /run/phone-dock/update-ready ]]; then
+        echo "  Update downloaded: it will be used next time you power on."
+    fi
+}
+
+last=""
+draw() {   # only redraw when something changes (no flicker)
+    local screen
+    screen=$(printf '\n  PHONE DOCK: %s\n\n  %s\n\n  [D] DeX   [M] Mirror   Power button: shut down\n\n%s\n' \
+        "${MODE^^}" "$1" "$(update_line)")
+    [[ $screen == "$last" ]] && return
+    last=$screen
+    clear
+    printf '%s' "$screen"
+}
+
+setterm --cursor off 2>/dev/null || true
+
+auto=1   # start automatically on plug-in
+while true; do
+    if connected; then
+        if (( auto )); then
+            auto=0          # once per plug-in, never in a loop
+            run_phone
+            continue
+        fi
+        draw "Phone connected. Press D or M to start."
+    else
+        auto=1
+        draw "Plug in your phone. (Plugged in? Check it for an 'Allow USB debugging' prompt.)"
+    fi
+
+    if read -rsn1 -t 2 key; then
+        case ${key,,} in
+            d) MODE=dex;    connected && run_phone ;;
+            m) MODE=mirror; connected && run_phone ;;
+        esac
+    fi
+done

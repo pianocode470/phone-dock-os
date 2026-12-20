@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Boot health check. A newly installed version is only marked good (and the
+# previous one demoted to spare) when this passes. If it fails on every try,
+# systemd-boot falls back to the previous version by itself.
+set -euo pipefail
+
+fail() {
+    echo "phone-dock-health: FAILED: $*" >&2
+    exit 1
+}
+
+for bin in cage scrcpy adb; do
+    command -v "$bin" >/dev/null || fail "missing $bin"
+done
+
+[[ $(findmnt -n -o FSTYPE /usr) == erofs ]] || fail "/usr is not the read-only system partition"
+[[ -w /var/lib ]] || fail "root partition is not writable"
+
+# The kiosk console must come up within a minute.
+for _ in $(seq 60); do
+    if systemctl -q is-active getty@tty1.service; then
+        echo "phone-dock-health: ok"
+        exit 0
+    fi
+    sleep 1
+done
+
+fail "kiosk console on tty1 never started"

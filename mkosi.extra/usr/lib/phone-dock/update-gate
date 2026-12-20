@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Phone dock update check. Runs as root from phone-dock-update.service when
+# the tethering interface appears, and hourly while it stays up.
+#
+# Downloads an update only when all of these hold:
+#   1. the phone's USB tethering interface is up and online
+#   2. the phone is authorized for adb (the kiosk user's key)
+#   3. the phone itself is on Wi-Fi, so updates never use mobile data
+#   4. a newer signed release exists
+# It never reboots: the new version is used at the next power-on.
+set -euo pipefail
+
+STATUS_DIR=/run/phone-dock
+WAIT_ONLINE=/usr/lib/systemd/systemd-networkd-wait-online
+# Installed in /usr/bin or /usr/lib/systemd depending on the systemd version.
+SYSUPDATE=$(command -v systemd-sysupdate || echo /usr/lib/systemd/systemd-sysupdate)
+
+log() { echo "phone-dock-update: $*"; }
+
+tether_iface() {
+    local dev drv
+    for dev in /sys/class/net/*; do
+        drv=$(basename "$(readlink -f "$dev/device/driver" 2>/dev/null)" 2>/dev/null || true)
+        if [[ $drv == rndis_host || $drv == cdc_ncm ]]; then
+            basename "$dev"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Only talk to the phone through the adb server the kiosk session already
+# started. If this service started one, systemd would kill it when the
+# service ends, and that would cut off a running DeX session.
+kiosk_adb_running() {
+    local p
+    for p in /proc/[0-9]*; do
+        [[ -r $p/comm && $(<"$p/comm") == adb ]] || continue
+        [[ $(stat -c %U "$p" 2>/dev/null) == kiosk ]] && return 0
+    done
+    return 1
+}
+
+# adb runs as the kiosk user so it uses the key the phone already trusts.
+# Running it as root would make the phone ask to authorize a second key.
+adb_kiosk() {
+    runuser -u kiosk -- env HOME=/var/lib/kiosk adb "$@"
+}
+
+phone_on_wifi() {
+    # Open item: confirm this command's output on One UI 8.5. Anything other
+    # than a clear "connected" answer counts as not on Wi-Fi.
+    local status
+    status=$(adb_kiosk shell cmd wifi status 2>/dev/null) || return 1
+    grep -qi 'connected to' <<<"$status"
+}
+
+iface=$(tether_iface) || { log "no tethering interface; nothing to do"; exit 0; }
+
+if ! "$WAIT_ONLINE" --interface="$iface" --timeout=90; then
+    log "$iface never came online; skipping"
+    exit 0
+fi
+
+if ! kiosk_adb_running; then
+    log "kiosk session has no adb server running yet; skipping"
+    exit 0
+fi
+
+if [[ $(adb_kiosk get-state 2>/dev/null) != device ]]; then
+    log "phone not authorized for adb yet; skipping"
+    exit 0
+fi
+
+if ! phone_on_wifi; then
+    log "phone is not on Wi-Fi (or it could not be confirmed); skipping to save mobile data"
+    exit 0
+fi
+
+# check-new exits 0 only when a newer version is available.
+if ! "$SYSUPDATE" check-new >/dev/null 2>&1; then
+    log "already up to date"
+    exit 0
+fi
+
+log "newer version available; downloading into the spare slot"
+# Verifies the signed SHA256SUMS before writing anything.
+"$SYSUPDATE" update
+
+touch "$STATUS_DIR/update-ready"
+log "update staged; it is used at the next power-on"

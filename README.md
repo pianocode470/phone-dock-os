@@ -1,0 +1,77 @@
+# Phone Dock OS
+
+A bootable USB stick that turns any 64-bit UEFI PC into a full-screen Samsung
+DeX monitor for a Galaxy phone. The phone supplies the desktop and the internet
+connection (USB tethering); the PC supplies only the screen, keyboard and mouse.
+The stick updates itself over the tether, and a bad update falls back on its own.
+
+Built from Arch Linux's official repositories with systemd's own tools: mkosi
+builds the image, systemd-sysupdate updates it, systemd-boot counts boot tries.
+
+## Repo layout
+
+```
+mkosi.conf                 distribution, packages, kernel command line, output
+mkosi.version              image version = UTC build time
+mkosi.repart/              partitions in the built image (ESP, /usr slot A)
+mkosi.postinst.d/          record packages/licenses; move PAM config into /usr
+mkosi.finalize.d/          factory copy of /etc; list modules and programs for CI
+mkosi.extra/               files copied into the image:
+  boot/loader/loader.conf      boot menu hidden; newest good version boots
+  usr/lib/phone-dock/          phone-loop (kiosk), update-gate, health-check
+  usr/lib/repart.d/            first-boot partitioning: slot B + root/data
+  usr/lib/sysupdate.d/         what an update downloads, and from where
+  usr/lib/systemd/...          units, autologin, networkd, journald, logind, presets
+  usr/lib/udev/rules.d/        adb access; start update check on tether
+  usr/lib/sysusers.d/          the kiosk user
+  usr/lib/tmpfiles.d/          /etc links, kiosk home, resolv.conf
+allowlist.txt              approved installed packages (full set)
+release-signing-key.asc    public key that signs releases (for checking by hand)
+ci/                        allowlist, license, required-pieces, size, boot test,
+                           change check, signing and publishing scripts
+.github/workflows/build.yml  weekly build + checks + signed release
+```
+
+## One-time setup
+
+The repo must be **public**: the stick downloads updates from its GitHub
+releases without logging in. Nothing secret lives in the repo (the signing
+key's private half stays in your keyring and in CI secrets).
+
+1. **Create the release signing key** (on your own machine):
+   ```
+   gpg --quick-generate-key "Phone Dock OS releases" ed25519 sign never
+   gpg --export <KEY-ID> > mkosi.extra/usr/lib/systemd/import-pubring.gpg
+   ```
+   The stick trusts only this key: it replaces systemd's default keyring.
+2. **Point updates at your repo:** replace `OWNER` in
+   `mkosi.extra/usr/lib/sysupdate.d/10-usr.transfer` and `20-uki.transfer`.
+3. **Give CI the key** (if CI signs releases; the alternative is signing on your
+   own machine): repository secrets `RELEASE_SIGNING_KEY` (the armored private
+   key) and `RELEASE_SIGNING_KEY_PASSPHRASE`, and repository variable
+   `RELEASE_SIGNING_KEY_ID`.
+4. **First CI run:** it stops at the allowlist check and prints every installed
+   package. Review the list, replace `allowlist.txt` with it, and set
+   `ci/size-budget.txt` to the reported size plus about 10%.
+
+## Build and test locally
+
+```
+mkosi --force build     # image and split update files in mkosi.output/
+mkosi vm                # boot it in a UEFI VM
+```
+
+For a debug shell in the VM, copy `mkosi.local.conf.example` to
+`mkosi.local.conf` (local test builds only, never for a real stick).
+
+## Make a stick
+
+Write `PhoneDock_<version>_x86-64.raw.xz` from a release with balenaEtcher,
+or run `mkosi burn /dev/sdX` after a local build (check the device with `lsblk`
+first: the whole stick is overwritten). On first boot the stick partitions the
+rest of itself; after that it updates on its own.
+
+## Licensing
+
+Apache-2.0 (see LICENSE), except the files marked "adapted from
+systemd/particleos", which stay LGPL-2.1-or-later (see NOTICE).

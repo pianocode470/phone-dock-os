@@ -1,0 +1,4 @@
+#!/bin/bash
+# Image version = UTC build time, e.g. 202612200617. Newer always sorts higher,
+# which is what systemd-sysupdate compares.
+date -u +%Y%m%d%H%M

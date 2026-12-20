@@ -1,0 +1,7 @@
+# Let the logged-in kiosk session use adb with Samsung phones. The product ID
+# changes when USB tethering turns on, so match the vendor (04e8) only.
+# (Numbered before 73-seat-late.rules, which applies the uaccess tag.)
+SUBSYSTEM=="usb", ATTR{idVendor}=="04e8", TAG+="uaccess"
+
+# When the phone's tethering interface appears, start the update check.
+ACTION=="add", SUBSYSTEM=="net", DRIVERS=="rndis_host|cdc_ncm", TAG+="systemd", ENV{SYSTEMD_WANTS}+="phone-dock-update.service"

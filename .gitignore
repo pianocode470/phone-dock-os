@@ -1,0 +1,12 @@
+mkosi.output/
+mkosi.cache/
+mkosi.tools/
+mkosi.local.conf
+publish/
+boot-test.log
+fingerprint.txt
+previous-fingerprint.txt
+LICENSES.md
+# Never commit private keys.
+*.key
+*secret*

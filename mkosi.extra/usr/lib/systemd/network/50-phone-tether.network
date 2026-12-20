@@ -1,0 +1,10 @@
+# The only network: the phone's USB tethering. Matching on the driver means
+# the PC's own Ethernet and Wi-Fi cards are never configured.
+[Match]
+Driver=rndis_host cdc_ncm
+
+[Network]
+DHCP=yes
+
+[DHCPv4]
+UseDNS=yes

@@ -1,0 +1,13 @@
+[Unit]
+Description=Phone dock: download OS updates over the phone's tethering
+Documentation=file:/usr/lib/phone-dock/update-gate
+# Nothing to do once an update is staged; it is used at the next boot.
+ConditionPathExists=!/run/phone-dock/update-ready
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/phone-dock/update-gate
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes

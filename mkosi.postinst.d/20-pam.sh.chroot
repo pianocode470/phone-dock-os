@@ -1,0 +1,16 @@
+#!/bin/bash
+# Move PAM configuration into /usr so it ships inside the read-only /usr
+# partition and survives updates (only /usr is in the image; /etc is created
+# on the stick at first boot).
+# SPDX-License-Identifier: LGPL-2.1-or-later (adapted from systemd/particleos)
+set -euo pipefail
+
+if [[ -d /etc/pam.d ]]; then
+    mkdir -p /usr/lib/pam.d
+    find /etc/pam.d -mindepth 1 -exec mv {} /usr/lib/pam.d \;
+    rmdir /etc/pam.d
+fi
+
+# Drop obsolete modules from the PAM stack.
+find /usr/lib/pam.d/ -mindepth 1 -exec sed --in-place '/pam_shells.so/d' {} \;
+find /usr/lib/pam.d/ -mindepth 1 -exec sed --in-place '/pam_securetty.so/d' {} \;
