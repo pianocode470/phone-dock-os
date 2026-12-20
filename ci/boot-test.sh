@@ -16,6 +16,14 @@ mkosi --image-version="$VERSION" \
 vm=$!
 trap 'kill "$vm" 2>/dev/null || true' EXIT
 
+# On failure, show the end of the VM console in the job output (colour codes
+# removed), so the cause is visible without downloading the build reports.
+show_console() {
+    echo "::group::Last 200 lines of the VM console"
+    tail -n 200 "$log" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g'
+    echo "::endgroup::"
+}
+
 while (( SECONDS < deadline )); do
     if grep -q "phone-dock-health: ok" "$log"; then
         echo "boot-test: image booted and passed the health check"
@@ -23,15 +31,18 @@ while (( SECONDS < deadline )); do
     fi
     if grep -q "phone-dock-health: FAILED" "$log"; then
         grep "phone-dock-health" "$log" >&2
+        show_console
         echo "boot-test: health check failed (full console log in $log)" >&2
         exit 1
     fi
     if ! kill -0 "$vm" 2>/dev/null; then
+        show_console
         echo "boot-test: VM exited before the health check ran (see $log)" >&2
         exit 1
     fi
     sleep 5
 done
 
+show_console
 echo "boot-test: timed out after 10 minutes (see $log)" >&2
 exit 1
