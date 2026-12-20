@@ -8,10 +8,13 @@ set -euo pipefail
 log=boot-test.log
 deadline=$((SECONDS + 600))
 
+# mkosi's VM console is hvc0 (it adds console=hvc0 itself). Do not add
+# another console= here: the last one wins, and the health check's message
+# would go to a port this log does not capture.
 mkosi --image-version="$VERSION" \
       --ephemeral=yes \
       --console=read-only \
-      --kernel-command-line-extra="console=ttyS0 systemd.journald.forward_to_console=1" \
+      --kernel-command-line-extra="systemd.journald.forward_to_console=1" \
       vm > "$log" 2>&1 &
 vm=$!
 trap 'kill "$vm" 2>/dev/null || true' EXIT
