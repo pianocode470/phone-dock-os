@@ -32,6 +32,12 @@ for drv in i965 iHD; do
     grep -qx "${drv}_drv_video.so" "$out/va-drivers.txt" || { echo "required: missing VA-API driver $drv" >&2; status=1; }
 done
 
+# Nobody can log in as root.
+if [[ $(cat "$out/root-account.txt" 2>/dev/null) != locked ]]; then
+    echo "required: the root account is not locked" >&2
+    status=1
+fi
+
 # No radios: these must stay out.
 for mod in btusb cfg80211 mac80211; do
     if grep -qx "$mod" "$out/modules.txt"; then
@@ -46,5 +52,5 @@ for mod in btusb cfg80211 mac80211; do
     fi
 done
 
-(( status == 0 )) && echo "required: tethering drivers, GPU video decoders and every program the scripts call are present; no radio modules"
+(( status == 0 )) && echo "required: tethering drivers, GPU video decoders and every program the scripts call are present; root is locked; no radio modules"
 exit "$status"

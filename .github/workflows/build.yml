@@ -88,6 +88,7 @@ jobs:
             mkosi.output/modules.dep
             mkosi.output/binaries.txt
             mkosi.output/va-drivers.txt
+            mkosi.output/root-account.txt
             mkosi.output/usr-bytes.txt
             LICENSES.md
             boot-test.log

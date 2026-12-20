@@ -6,6 +6,17 @@ set -euo pipefail
 find "$BUILDROOT/usr/lib/modules" -name '*.ko*' -printf '%f\n' \
     | sed -E 's/\.ko(\.[a-z0-9]+)?$//' | sort -u > "$OUTPUTDIR/modules.txt"
 
+# Whether root is locked ("!" or "*" in its password field). Only the verdict
+# is written, never the field itself.
+root_state="not locked"
+while IFS=: read -r name pw _; do
+    if [[ $name == root ]]; then
+        [[ $pw == '!'* || $pw == '*'* ]] && root_state=locked
+        break
+    fi
+done < "$BUILDROOT/etc/shadow"
+echo "$root_state" > "$OUTPUTDIR/root-account.txt"
+
 # Which module needs which, so CI can name what pulled a radio stack back in.
 cat "$BUILDROOT"/usr/lib/modules/*/modules.dep > "$OUTPUTDIR/modules.dep" 2>/dev/null || : > "$OUTPUTDIR/modules.dep"
 
