@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phone dock waiting screen and launcher (v2).
+# Phone dock waiting screen and launcher (v3).
 # Runs as the kiosk user's login shell on tty1: the waiting screen is plain
 # console text, and cage starts only while a phone session runs.
 #
@@ -7,6 +7,12 @@
 #   Unplug             -> back to the waiting screen
 #   D / M              -> DeX or mirror mode for the next session
 #   Power button       -> shut down (handled by systemd-logind)
+#
+# During a session, left Alt and left Super (Windows/Command) go to the phone,
+# because DeX uses them. scrcpy's own shortcuts are on right Ctrl or right
+# Command instead.
+#
+# Text handling uses bash built-ins only: the stick has no grep or awk.
 set -u
 
 # Optional overrides for testing, kept on the writable root partition:
@@ -23,6 +29,12 @@ export SDL_AUDIODRIVER=alsa      # no sound server
 
 # Ctrl+C or Ctrl+Z must not drop the kiosk to a dead console.
 trap '' INT QUIT TSTP
+
+# Session logs, on the writable root partition (/var/lib/kiosk/logs).
+# The three most recent sessions are kept.
+LOG_DIR=${HOME:-/var/lib/kiosk}/logs
+LOG=$LOG_DIR/session.log
+mkdir -p "$LOG_DIR"
 
 # Native resolution of the first connected display, e.g. 1920x1080.
 native_res() {
@@ -48,7 +60,8 @@ pick_dpi() {
     echo "$dpi"
 }
 
-# Weak CPUs decode the video in software: cap the frame rate on dual cores.
+# Weak CPUs may decode the video in software (no GPU decoder): cap the frame
+# rate on dual cores.
 pick_fps() {
     if (( $(nproc) <= 2 )); then echo 30; else echo 60; fi
 }
@@ -57,17 +70,77 @@ RES=$(native_res)
 DPI=${DPI:-$(pick_dpi "$RES")}
 MAX_FPS=${MAX_FPS:-$(pick_fps)}
 
-connected() { [[ $(adb get-state 2>/dev/null) == device ]]; }
+# State of the first phone adb lists: device, unauthorized, offline or none.
+# Device lines are "SERIAL<tab>STATE"; adb's other output has no tab.
+phone_state() {
+    local serial state
+    while IFS=$'\t' read -r serial state; do
+        if [[ -n $serial && -n $state ]]; then
+            echo "$state"
+            return
+        fi
+    done < <(adb devices 2>/dev/null)
+    echo none
+}
+
+connected() { [[ $(phone_state) == device ]]; }
+
+rotate_logs() {
+    [[ -e $LOG_DIR/session.1.log ]] && mv -f "$LOG_DIR/session.1.log" "$LOG_DIR/session.2.log"
+    [[ -e $LOG ]] && mv -f "$LOG" "$LOG_DIR/session.1.log"
+    return 0
+}
+
+# First "ERROR:" line scrcpy wrote in the last session, without the prefix.
+first_error() {
+    local line
+    while IFS= read -r line; do
+        if [[ $line == ERROR:* ]]; then
+            echo "${line#ERROR: }"
+            return 0
+        fi
+    done < "$LOG"
+    return 1
+}
+
+notice=""   # shown on the waiting screen after a session that failed
 
 run_phone() {
-    local args=(--fullscreen --max-fps="$MAX_FPS")
+    local args=(--fullscreen --max-fps="$MAX_FPS" --shortcut-mod="rctrl,rsuper")
+    local restarted=0 err
     if [[ $MODE == dex ]]; then
-        args+=(--new-display="$RES/$DPI")
+        # When the session ends, apps open in DeX move to the phone's own
+        # screen instead of being closed, so a bumped cable loses no work.
+        args+=(--new-display="$RES/$DPI" --no-vd-destroy-content)
     else
         args+=(--turn-screen-off)
     fi
-    cage -- scrcpy "${args[@]}"
-    last=""   # repaint the waiting screen after cage hands the console back
+
+    notice=""
+    while true; do
+        rotate_logs
+        cage -- scrcpy "${args[@]}" >"$LOG" 2>&1
+        last=""   # repaint the waiting screen after cage hands the console back
+
+        if connected; then
+            # scrcpy stopped while the phone stayed plugged in: if it failed,
+            # say so on the waiting screen.
+            if err=$(first_error); then
+                notice="Last session stopped with an error: ${err:0:60}"
+            fi
+            return
+        fi
+
+        # The phone dropped off USB. Switching USB modes (turning tethering
+        # on, for example) does that for a moment, so wait briefly and start
+        # again once. A real unplug just returns to the waiting screen.
+        (( restarted )) && return
+        draw "Phone disconnected."
+        if ! timeout 10 adb wait-for-device >/dev/null 2>&1 || ! connected; then
+            return
+        fi
+        restarted=1
+    done
 }
 
 update_line() {
@@ -79,29 +152,46 @@ update_line() {
 last=""
 draw() {   # only redraw when something changes (no flicker)
     local screen
-    screen=$(printf '\n  PHONE DOCK: %s\n\n  %s\n\n  [D] DeX   [M] Mirror   Power button: shut down\n\n%s\n' \
-        "${MODE^^}" "$1" "$(update_line)")
+    screen=$(
+        printf '\n  PHONE DOCK: %s\n\n  %s\n\n' "${MODE^^}" "$1"
+        if [[ -n $notice ]]; then
+            printf '  %s\n  (Log: %s on the stick)\n\n' "$notice" "$LOG"
+        fi
+        printf '  [D] DeX   [M] Mirror   Power button: shut down\n\n'
+        update_line
+    )
     [[ $screen == "$last" ]] && return
     last=$screen
     clear
-    printf '%s' "$screen"
+    printf '%s\n' "$screen"
 }
 
 setterm --cursor off 2>/dev/null || true
 
 auto=1   # start automatically on plug-in
 while true; do
-    if connected; then
-        if (( auto )); then
-            auto=0          # once per plug-in, never in a loop
-            run_phone
-            continue
-        fi
-        draw "Phone connected. Press D or M to start."
-    else
-        auto=1
-        draw "Plug in your phone. (Plugged in? Check it for an 'Allow USB debugging' prompt.)"
-    fi
+    case $(phone_state) in
+        device)
+            if (( auto )); then
+                auto=0          # once per plug-in, never in a loop
+                run_phone
+                continue
+            fi
+            draw "Phone connected. Press D or M to start."
+            ;;
+        unauthorized)
+            auto=1
+            draw "Phone found: tap Allow on it (and tick 'Always allow from this computer')."
+            ;;
+        offline)
+            auto=1
+            draw "Phone found, waiting for it to respond..."
+            ;;
+        *)
+            auto=1
+            draw "Plug in your phone. (Nothing happens? Check that USB debugging is on.)"
+            ;;
+    esac
 
     if read -rsn1 -t 2 key; then
         case ${key,,} in

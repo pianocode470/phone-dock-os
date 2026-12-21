@@ -1,9 +1,40 @@
-# Review notes for this first draft
+# Review notes
 
-Nothing here has been built yet. Checks run so far: shellcheck on every
-script (clean), mkosi 27.1 parsing the full configuration (no errors),
-`systemd-analyze verify` on the units, and a dry run of the sysusers and
-tmpfiles files. The first real build happens in CI or on your machine.
+The first CI build (2026-12-20) built cleanly and stopped at the package
+allowlist, as planned: 265 packages, a 576 MB compressed /usr partition and a
+668 MB stick image.
+
+## Round 2: scrcpy reliability (2026-12-20)
+
+- **GPU video decoding.** scrcpy 5.1 uses VA-API automatically when a driver is
+  installed and falls back to the CPU otherwise. Added `libva-intel-driver`
+  (older Intel, up to Haswell) and `intel-media-driver` (Broadwell, 2014, on).
+  Arch builds `libva-intel-driver` from a community fork
+  (irql-notlessorequal/intel-vaapi-driver); approved. This also settles the
+  Mesa question: GPU decoding needs Mesa's EGL, so Mesa stays.
+- **Sound.** Added `alsa-utils`: alsa-restore sets sane levels on first boot
+  and remembers them in /var/lib/alsa.
+- **sdl2-compat** is off the package list: scrcpy 5.1 uses SDL3. It stays
+  installed for now because Arch's ffmpeg requires it (slimming pass).
+- **phone-loop v3:** scrcpy shortcuts moved to right Ctrl/Command so left Alt
+  and Super reach DeX; DeX apps move to the phone instead of closing when a
+  session ends; session logs (last three) and an error notice on the waiting
+  screen; clear messages for "tap Allow" and "USB debugging off?"; one
+  automatic restart when the phone drops off USB for a moment.
+- **Fixed:** `update-gate` called grep, which the stick does not have, so the
+  Wi-Fi check could never pass and updates would never download. CI now checks
+  that every program the scripts call is in the image.
+
+## To test on real hardware
+
+- Sound comes from the speakers (not HDMI) at a usable level, and whether the
+  phone's volume buttons change it.
+- DeX when the phone auto-locks: does the lock screen appear on the PC?
+- Default USB configuration "USB tethering" when the phone is locked at plug-in.
+- GPU decoding is in use: the session log in /var/lib/kiosk/logs shows
+  "Video decoding: vaapi", or a line saying it fell back to software.
+- `--keyboard=uhid` against the default, for DeX shortcuts and symbols
+  (quickest to try on Omarchy first).
 
 ## Where this differs from the design doc
 

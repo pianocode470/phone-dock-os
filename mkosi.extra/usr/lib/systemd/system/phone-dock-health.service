@@ -13,3 +13,7 @@ ExecStart=/usr/lib/phone-dock/health-check
 
 [Install]
 RequiredBy=boot-complete.target
+# boot-complete.target is only started when the booted version is on trial
+# (after an update, with a boot counter). Run the check on every boot too, so
+# a fresh stick and the CI boot test run it as well.
+WantedBy=multi-user.target

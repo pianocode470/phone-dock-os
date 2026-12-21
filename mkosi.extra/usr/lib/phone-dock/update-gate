@@ -50,9 +50,10 @@ adb_kiosk() {
 phone_on_wifi() {
     # Open item: confirm this command's output on One UI 8.5. Anything other
     # than a clear "connected" answer counts as not on Wi-Fi.
+    # (Plain bash matching: the stick has no grep.)
     local status
     status=$(adb_kiosk shell cmd wifi status 2>/dev/null) || return 1
-    grep -qi 'connected to' <<<"$status"
+    [[ ${status,,} == *"connected to"* ]]
 }
 
 iface=$(tether_iface) || { log "no tethering interface; nothing to do"; exit 0; }
