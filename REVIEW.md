@@ -25,8 +25,29 @@ allowlist, as planned: 265 packages, a 576 MB compressed /usr partition and a
   Wi-Fi check could never pass and updates would never download. CI now checks
   that every program the scripts call is in the image.
 
+## Round 3: full-screen screens and any Android phone (2026-12-21)
+
+- **phone-loop v4:** a full-screen console screen (header, status bar, mode
+  cards), phone name from the phone itself, a 5-second countdown before the
+  default mode starts, arrow keys/Tab/Enter plus D and M, Right Ctrl+Q hint.
+- **Desktop by phone:** Samsung DeX on One UI 8 / Android 16 or newer;
+  experimental on other Android 10+ phones (Mirror is their default); not
+  offered before Android 10. A Desktop failure switches to Mirror and is
+  remembered per phone (/var/lib/kiosk/no-desktop).
+- **Any Android phone:** the udev rule now matches the USB debugging
+  interface (ff/42/01) instead of Samsung's vendor ID, as systemd 258+ does.
+- **Boot progress screen** (phone-dock-splash.service, boot-splash): from
+  early boot until the kiosk starts; progress from systemd's startup jobs,
+  with a note on the first start. getty@tty1 stops it just before starting.
+- **Kernel command line:** loglevel=3, systemd.show_status=error,
+  vt.global_cursor_default=0 and fbcon=font:TER16x32 (Arch's kernels include
+  the Terminus 16x32 font but only pick it above 1920x1080).
+
 ## To test on real hardware
 
+- Boot progress screen: shows, moves, and hands over cleanly to the phone screen.
+- Phone screen at the larger font: readable, nothing cut off.
+- A non-Samsung phone (Desktop experimental, Mirror default).
 - Sound comes from the speakers (not HDMI) at a usable level, and whether the
   phone's volume buttons change it.
 - DeX when the phone auto-locks: does the lock screen appear on the PC?

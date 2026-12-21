@@ -15,12 +15,12 @@ done
 # Programs the stick runs. Keep this in step with the scripts in
 # mkosi.extra/usr/lib/phone-dock/ and the units: the image has no grep, awk
 # or other extras, so anything a script calls must be listed here.
-#   phone session: cage scrcpy adb, plus head nproc mkdir mv timeout clear setterm
+#   phone session: cage scrcpy adb, plus head nproc mkdir mv timeout stty setterm readlink
 #   update-gate:   basename readlink stat runuser env touch,
 #                  systemd-networkd-wait-online systemd-sysupdate gpg
-#   health-check:  findmnt systemctl seq sleep
+#   health-check:  findmnt systemctl seq sleep    boot screen: systemctl stty sleep
 #   autologin:     agetty        sound levels: alsactl
-for bin in cage scrcpy adb head nproc mkdir mv timeout clear setterm \
+for bin in cage scrcpy adb head nproc mkdir mv timeout stty setterm readlink \
            basename readlink stat runuser env touch \
            systemd-networkd-wait-online systemd-sysupdate gpg \
            findmnt systemctl seq sleep agetty alsactl; do
