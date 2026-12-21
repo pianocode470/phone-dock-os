@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Phone dock boot progress screen, drawn on screen one (tty1) from early boot
+# until the kiosk takes over: getty@tty1 conflicts with this service, so
+# systemd stops it (SIGTERM) just before the phone screen starts.
+#
+# Progress is the share of this boot's startup jobs that are done; the step
+# line names the job running now. Bash built-ins, coreutils and systemctl
+# only. Same look as phone-loop; code page 437 characters only.
+set -u
+export LC_ALL=C.UTF-8
+
+ACC=$'\e[1;36m'
+DIM=$'\e[1;30m'
+BOLD=$'\e[1m'
+OFF=$'\e[0m'
+
+total=0      # most jobs seen queued at once
+shown=0      # percent on screen; never goes backwards
+step=""
+stop=0
+trap 'stop=1' TERM INT
+
+term_size() {
+    local s
+    s=$(stty -F /dev/tty1 size 2>/dev/null) || s=""
+    rows=${s% *}
+    cols=${s#* }
+    [[ $rows =~ ^[0-9]+$ ]] || rows=${LINES:-25}
+    [[ $cols =~ ^[0-9]+$ ]] || cols=${COLUMNS:-80}
+}
+
+# Print $2 centred on row $1 (visible length $3, for text with colour codes).
+at_centre() {
+    printf '\e[%d;1H\e[2K\e[%d;%dH%s' "$1" "$1" $(( (cols - $3) / 2 + 1 )) "$2"
+}
+
+# Count queued jobs (sets left) and find a running start job (sets running).
+read_jobs() {
+    local _id unit kind jstate _rest
+    left=0
+    running=""
+    while read -r _id unit kind jstate _rest; do
+        [[ -n ${unit:-} ]] || continue
+        (( left++ ))
+        if [[ -z $running && $kind == start && $jstate == running && $unit != *.target ]]; then
+            running=$unit
+        fi
+    done < <(systemctl list-jobs --no-legend --no-pager 2>/dev/null)
+}
+
+draw_frame() {
+    local title="P h o n e   D o c k" sub="Starting up"
+    printf '\e[H\e[2J'
+    mid=$(( rows / 2 ))
+    at_centre $(( mid - 4 )) "$ACC$title$OFF" ${#title}
+    if [[ -e ${FIRST_BOOT_FLAG:-/run/systemd/first-boot} ]]; then
+        sub="First start: setting up the stick, this takes a little longer"
+    fi
+    at_centre $(( mid - 1 )) "$BOLD$sub$OFF" ${#sub}
+}
+
+draw_bar() {
+    local pct=$1 w filled bar rest text
+    w=$(( cols - 20 < 40 ? cols - 20 : 40 ))
+    (( w < 10 )) && w=10
+    filled=$(( pct * w / 100 ))
+    printf -v bar '%*s' "$filled" ''
+    bar=${bar// /█}
+    printf -v rest '%*s' $(( w - filled )) ''
+    rest=${rest// /░}
+    printf -v text '%s[%s%s%s%s]%s %3d%%' "$ACC" "$bar" "$OFF$DIM" "$rest" "$OFF$ACC" "$OFF" "$pct"
+    at_centre $(( mid + 1 )) "$text" $(( w + 7 ))
+}
+
+draw_step() {
+    local text=$1
+    (( ${#text} > cols - 4 )) && text=${text:0:cols-4}
+    at_centre $(( mid + 3 )) "$DIM$text$OFF" ${#text}
+}
+
+term_size
+draw_frame
+draw_bar 0
+described=""
+while (( ! stop )); do
+    read_jobs
+    (( left > total )) && total=$left
+    if (( total > 0 )); then
+        pct=$(( (total - left) * 100 / total ))
+        (( pct > 99 )) && pct=99          # 100% only when the phone screen is next
+        if (( pct > shown )); then
+            shown=$pct
+            draw_bar "$shown"
+        fi
+    fi
+    if [[ -n $running && $running != "$described" ]]; then
+        described=$running
+        step=$(systemctl show -P Description "$running" 2>/dev/null) || step=""
+        [[ -n $step ]] && draw_step "$step"
+    fi
+    sleep 0.25
+done
+
+draw_bar 100
+draw_step "Ready"
+exit 0

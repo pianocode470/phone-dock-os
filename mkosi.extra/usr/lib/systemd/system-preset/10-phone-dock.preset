@@ -4,6 +4,7 @@ enable systemd-resolved.service
 enable systemd-timesyncd.service
 enable phone-dock-update.timer
 enable phone-dock-health.service
+enable phone-dock-splash.service
 
 # Updates are driven by phone-dock-update (Wi-Fi check first, never an
 # automatic reboot), not by sysupdate's stock timers.

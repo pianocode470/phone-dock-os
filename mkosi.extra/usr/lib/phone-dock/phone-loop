@@ -1,26 +1,32 @@
 #!/usr/bin/env bash
-# Phone dock waiting screen and launcher (v3).
-# Runs as the kiosk user's login shell on tty1: the waiting screen is plain
-# console text, and cage starts only while a phone session runs.
+# Phone dock: full-screen console screen and session launcher (v4).
+# Runs as the kiosk user's login shell on tty1. The screen is plain console
+# text; cage starts only while a phone session runs.
 #
-#   Plug in the phone  -> DeX opens full screen (once per plug-in)
-#   Unplug             -> back to the waiting screen
-#   D / M              -> DeX or mirror mode for the next session
-#   Power button       -> shut down (handled by systemd-logind)
+#   Plug in a phone    -> its name shows; the default mode starts in 5 seconds
+#   Arrows / Tab        -> pick Desktop or Mirror (stops the countdown)
+#   Enter, or D / M     -> start now
+#   Right Ctrl+Q        -> end a session (right Command+Q on a Mac)
+#   Unplug              -> back to the waiting screen
+#   Power button        -> shut down (handled by systemd-logind)
 #
-# During a session, left Alt and left Super (Windows/Command) go to the phone,
-# because DeX uses them. scrcpy's own shortcuts are on right Ctrl or right
-# Command instead.
+# Desktop: Samsung DeX on Samsung phones with One UI 8 (Android 16) or newer;
+# experimental elsewhere (Android 10+). If Desktop fails on a phone, it
+# switches to Mirror and remembers that phone.
 #
-# Text handling uses bash built-ins only: the stick has no grep or awk.
+# Only bash built-ins and a few core programs: the stick has no grep or awk.
+# The console font is the PC character set (code page 437), so only its
+# box-drawing and symbol characters are used.
 set -u
+shopt -s extglob
+export LC_ALL=C.UTF-8
 
 # Optional overrides for testing, kept on the writable root partition:
-#   MODE=dex|mirror   DPI=200   MAX_FPS=30
+#   DPI=200   MAX_FPS=30   COUNTDOWN=5
 CONF=/etc/phone-dock.conf
-MODE=dex
 DPI=""
 MAX_FPS=""
+COUNTDOWN=5
 # shellcheck source=/dev/null
 [[ -r $CONF ]] && . "$CONF"
 
@@ -30,11 +36,20 @@ export SDL_AUDIODRIVER=alsa      # no sound server
 # Ctrl+C or Ctrl+Z must not drop the kiosk to a dead console.
 trap '' INT QUIT TSTP
 
-# Session logs, on the writable root partition (/var/lib/kiosk/logs).
-# The three most recent sessions are kept.
-LOG_DIR=${HOME:-/var/lib/kiosk}/logs
-LOG=$LOG_DIR/session.log
-mkdir -p "$LOG_DIR"
+STATE_DIR=${HOME:-/var/lib/kiosk}
+LOG_DIR=$STATE_DIR/logs
+LOG=$LOG_DIR/session.log                # last three sessions are kept
+NO_DESKTOP=$STATE_DIR/no-desktop        # phones where Desktop failed
+
+# Colours of the 16-colour console.
+ACC=$'\e[1;36m'    # accent: bright cyan
+DIM=$'\e[1;30m'    # dark grey
+OK=$'\e[32m'       # green
+WARN=$'\e[1;33m'   # yellow
+BOLD=$'\e[1m'
+OFF=$'\e[0m'
+
+# --- Screen and phone facts ----------------------------------------------
 
 # Native resolution of the first connected display, e.g. 1920x1080.
 native_res() {
@@ -60,30 +75,287 @@ pick_dpi() {
     echo "$dpi"
 }
 
-# Weak CPUs may decode the video in software (no GPU decoder): cap the frame
-# rate on dual cores.
+# Weak CPUs may decode in software (no GPU decoder): cap dual cores at 30 fps.
 pick_fps() {
     if (( $(nproc) <= 2 )); then echo 30; else echo 60; fi
 }
 
-RES=$(native_res)
-DPI=${DPI:-$(pick_dpi "$RES")}
-MAX_FPS=${MAX_FPS:-$(pick_fps)}
+# This stick's version, from os-release (IMAGE_VERSION=...).
+image_version() {
+    local line
+    while IFS= read -r line; do
+        if [[ $line == IMAGE_VERSION=* ]]; then
+            line=${line#IMAGE_VERSION=}
+            echo "${line//\"/}"
+            return
+        fi
+    done < /usr/lib/os-release
+}
 
-# State of the first phone adb lists: device, unauthorized, offline or none.
-# Device lines are "SERIAL<tab>STATE"; adb's other output has no tab.
+# Is the phone's USB tethering up?
+tethered() {
+    local dev driver
+    for dev in /sys/class/net/*; do
+        driver=$(readlink "$dev/device/driver" 2>/dev/null) || continue
+        [[ $driver == */rndis_host || $driver == */cdc_ncm ]] || continue
+        [[ $(<"$dev/operstate") == up ]] && return 0
+    done
+    return 1
+}
+
+# First phone adb lists: sets state (device, unauthorized, offline or none)
+# and serial. Device lines are "SERIAL<tab>STATE"; adb's other output has no tab.
 phone_state() {
-    local serial state
-    while IFS=$'\t' read -r serial state; do
-        if [[ -n $serial && -n $state ]]; then
-            echo "$state"
+    local s t
+    state=none
+    serial=""
+    while IFS=$'\t' read -r s t; do
+        if [[ -n $s && -n $t ]]; then
+            state=$t
+            serial=$s
             return
         fi
     done < <(adb devices 2>/dev/null)
-    echo none
 }
 
-connected() { [[ $(phone_state) == device ]]; }
+connected() { phone_state; [[ $state == device ]]; }
+
+known_no_desktop() {
+    local line
+    [[ -r $NO_DESKTOP ]] || return 1
+    while IFS= read -r line; do
+        [[ $line == "$1" ]] && return 0
+    done < "$NO_DESKTOP"
+    return 1
+}
+
+remember_no_desktop() {
+    known_no_desktop "$1" || printf '%s\n' "$1" >> "$NO_DESKTOP"
+}
+
+# Name, maker and Android version of the connected phone, read once per
+# connection. The name is the one in Settings > About phone.
+phone_info() {
+    local -a v
+    mapfile -t v < <(adb -s "$serial" shell 'getprop ro.product.manufacturer;
+        getprop ro.build.version.sdk; settings get global device_name;
+        getprop ro.product.model' 2>/dev/null)
+    maker=${v[0]:-}; maker=${maker%$'\r'}
+    sdk=${v[1]:-};   sdk=${sdk%$'\r'}
+    name=${v[2]:-};  name=${name%$'\r'}
+    model=${v[3]:-}; model=${model%$'\r'}
+    [[ -z $name || $name == null ]] && name="${maker^} $model"
+    name=${name//[[:cntrl:]]/}       # never print control characters
+    [[ $sdk =~ ^[0-9]+$ ]] || sdk=0
+
+    # What Desktop means here: DeX on Samsung with One UI 8+ (Android 16,
+    # SDK 36); none before Android 10 (SDK 29), which has no second screens;
+    # experimental otherwise.
+    if (( sdk < 29 )); then
+        desktop=none
+    elif [[ ${maker,,} == samsung ]] && (( sdk >= 36 )); then
+        desktop=dex
+    else
+        desktop=experimental
+    fi
+    if [[ $desktop != none ]] && known_no_desktop "$serial"; then
+        desktop=failed
+    fi
+    # Default: Desktop where it is DeX, Mirror everywhere else.
+    if [[ $desktop == dex ]]; then choice=desktop; else choice=mirror; fi
+}
+
+# --- Drawing --------------------------------------------------------------
+
+term_size() {
+    local s
+    s=$(stty size 2>/dev/null) || s=""
+    rows=${s% *}
+    cols=${s#* }
+    [[ $rows =~ ^[0-9]+$ ]] || rows=${LINES:-25}
+    [[ $cols =~ ^[0-9]+$ ]] || cols=${COLUMNS:-80}
+}
+
+# Visible width of a string with colour codes.
+vislen() {
+    local plain=${1//$'\e['*([0-9;])m/}
+    echo "${#plain}"
+}
+
+# Fill var $1 with $3 copies of character $2.
+repeat() {
+    local -n _out=$1
+    printf -v _out '%*s' "$3" ''
+    _out=${_out// /$2}
+}
+
+# Text centred in a field of width $2.
+centred() {
+    local text=$1 width=$2 left right
+    left=$(( (width - ${#text}) / 2 ))
+    right=$(( width - ${#text} - left ))
+    printf '%*s%s%*s' "$left" '' "$text" "$right" ''
+}
+
+# A mode card: style (sel, norm or off), title, subtitle, width. Sets card[].
+make_card() {
+    local style=$1 title=$2 sub=$3 w=$4 inner tl tr bl br h v col subcol line
+    inner=$(( w - 2 ))
+    case $style in
+        sel)  tl=╔ tr=╗ bl=╚ br=╝ h=═ v=║ col=$ACC subcol=$ACC ;;
+        norm) tl=┌ tr=┐ bl=└ br=┘ h=─ v=│ col="" subcol=$DIM ;;
+        *)    tl=┌ tr=┐ bl=└ br=┘ h=─ v=│ col=$DIM subcol=$DIM ;;
+    esac
+    repeat line "$h" "$inner"
+    card=(
+        "$col$tl$line$tr$OFF"
+        "$col$v$BOLD$(centred "$title" "$inner")$OFF$col$v$OFF"
+        "$col$v$OFF$subcol$(centred "$sub" "$inner")$OFF$col$v$OFF"
+        "$col$bl$line$br$OFF"
+    )
+}
+
+# Draw a full screen: header right text, status left and right text, and the
+# body lines in the global array body[], centred both ways. Redraws only when
+# something changed (no flicker).
+last=""
+draw() {
+    local head_right=$1 status_left=$2 status_right=$3
+    local out rule top avail i line len col n=${#body[@]}
+    term_size
+    repeat rule ─ "$cols"
+    (( ${#head_right} > cols - 14 )) && head_right=${head_right:0:cols-14}
+
+    out=$'\e[H\e[2J'
+    printf -v out '%s\e[1;2H%sPhone Dock%s' "$out" "$ACC" "$OFF"
+    printf -v out '%s\e[1;%dH%s' "$out" $(( cols - ${#head_right} )) "$head_right"
+    printf -v out '%s\e[2;1H%s%s%s' "$out" "$DIM" "$rule" "$OFF"
+
+    avail=$(( rows - 4 ))
+    top=$(( 3 + (avail > n ? (avail - n) / 2 : 0) ))
+    for (( i = 0; i < n && i < avail; i++ )); do
+        line=${body[i]}
+        len=$(vislen "$line")
+        col=$(( len < cols ? (cols - len) / 2 + 1 : 1 ))
+        printf -v out '%s\e[%d;%dH%s' "$out" $(( top + i )) "$col" "$line"
+    done
+
+    printf -v out '%s\e[%d;1H%s%s%s' "$out" $(( rows - 1 )) "$DIM" "$rule" "$OFF"
+    printf -v out '%s\e[%d;2H%s' "$out" "$rows" "$status_left"
+    len=$(vislen "$status_right")
+    printf -v out '%s\e[%d;%dH%s' "$out" "$rows" $(( cols - len - 1 )) "$status_right"
+
+    [[ $out == "$last" ]] && return
+    last=$out
+    printf '%s' "$out"
+}
+
+status_left() {
+    if tethered; then echo "${OK}•${OFF} Tethered"; else echo "${DIM}•${OFF} No network"; fi
+}
+
+status_right() {
+    if [[ -e /run/phone-dock/update-ready ]]; then
+        echo "${WARN}•${OFF} Update ready: restart to use it"
+    else
+        echo "${DIM}Version ${VERSION:-?}${OFF}"
+    fi
+}
+
+phone_icon=(
+    "┌────────┐"
+    "│  ▬▬▬   │"
+    "│        │"
+    "│        │"
+    "│        │"
+    "│   •    │"
+    "└────────┘"
+)
+
+draw_waiting() {
+    local message=$1 hint=$2
+    body=("${phone_icon[@]}" "" "$BOLD$message$OFF" "" "$DIM$hint$OFF")
+    [[ -n $notice ]] && body+=("" "$WARN$notice$OFF")
+    draw "" "$(status_left)" "$(status_right)"
+}
+
+draw_message() {
+    body=("$BOLD$1$OFF")
+    draw "${name:-}" "$(status_left)" "$(status_right)"
+}
+
+mode_label() {
+    if [[ $1 == mirror ]]; then echo Mirror
+    elif [[ $desktop == dex ]]; then echo "Desktop (DeX)"
+    else echo Desktop; fi
+}
+
+draw_chooser() {
+    local w gap d_style m_style d_sub i
+    local -a left right
+    term_size
+    w=22
+    (( cols < 2 * w + 8 )) && w=$(( (cols - 8) / 2 ))
+    printf -v gap '%4s' ''
+
+    case $desktop in
+        dex)          d_sub="Samsung DeX" ;;
+        experimental) d_sub="Experimental" ;;
+        failed)       d_sub="Didn't work here" ;;
+        *)            d_sub="Not available" ;;
+    esac
+    if [[ $desktop == none ]]; then d_style=off
+    elif [[ $choice == desktop ]]; then d_style=sel
+    else d_style=norm; fi
+    if [[ $choice == mirror ]]; then m_style=sel; else m_style=norm; fi
+
+    make_card "$d_style" Desktop "$d_sub" "$w"; left=("${card[@]}")
+    make_card "$m_style" Mirror "Phone screen" "$w"; right=("${card[@]}")
+    body=()
+    for i in 0 1 2 3; do body+=("${left[i]}$gap${right[i]}"); done
+    body+=("")
+
+    if (( countdown > 0 )); then
+        body+=("Starting $(mode_label "$choice") in ${countdown}s ${DIM}· any key to choose$OFF")
+    else
+        body+=("")
+    fi
+    case $desktop in
+        experimental) body+=("" "${DIM}Desktop is experimental: not every phone can do it.$OFF") ;;
+        failed)       [[ -z $notice ]] && body+=("" "${DIM}Desktop didn't work on this phone before, so Mirror is the default.$OFF") ;;
+        none)         body+=("" "${DIM}This phone can't do Desktop (it needs Android 10 or newer).$OFF") ;;
+    esac
+    [[ -n $notice ]] && body+=("" "$WARN$notice$OFF")
+    body+=("" "${DIM}← → choose · Enter start · Right Ctrl+Q ends a session$OFF")
+    draw "$name" "$(status_left)" "$(status_right)"
+}
+
+# --- Input ------------------------------------------------------------------
+
+# Wait up to $1 seconds for a key. Sets key to left, right, up, down, tab,
+# enter, d, m or other; returns false on timeout.
+read_key() {
+    local k rest
+    IFS= read -rsn1 -t "$1" k || return 1
+    case $k in
+        $'\e')
+            IFS= read -rsn2 -t 0.05 rest || rest=""
+            case $rest in
+                '[C') key=right ;;
+                '[D') key=left ;;
+                '[A') key=up ;;
+                '[B') key=down ;;
+                *)    key=other ;;
+            esac ;;
+        '')     key=enter ;;
+        $'\t')  key=tab ;;
+        [dD])   key=d ;;
+        [mM])   key=m ;;
+        *)      key=other ;;
+    esac
+}
+
+# --- Sessions ---------------------------------------------------------------
 
 rotate_logs() {
     [[ -e $LOG_DIR/session.1.log ]] && mv -f "$LOG_DIR/session.1.log" "$LOG_DIR/session.2.log"
@@ -103,29 +375,38 @@ first_error() {
     return 1
 }
 
-notice=""   # shown on the waiting screen after a session that failed
-
 run_phone() {
-    local args=(--fullscreen --max-fps="$MAX_FPS" --shortcut-mod="rctrl,rsuper")
-    local restarted=0 err
-    if [[ $MODE == dex ]]; then
-        # When the session ends, apps open in DeX move to the phone's own
-        # screen instead of being closed, so a bumped cable loses no work.
-        args+=(--new-display="$RES/$DPI" --no-vd-destroy-content)
-    else
-        args+=(--turn-screen-off)
-    fi
-
+    local mode=$1 restarted=0 started err
+    local -a args
     notice=""
     while true; do
+        draw_message "Starting $(mode_label "$mode")..."
+        args=(--serial="$serial" --fullscreen --max-fps="$MAX_FPS"
+              --shortcut-mod="rctrl,rsuper")
+        if [[ $mode == desktop ]]; then
+            # When the session ends, apps open on the desktop move to the
+            # phone's own screen instead of closing (a bumped cable loses no work).
+            args+=(--new-display="$RES/$DPI" --no-vd-destroy-content)
+        else
+            args+=(--turn-screen-off)
+        fi
         rotate_logs
+        started=$SECONDS
         cage -- scrcpy "${args[@]}" >"$LOG" 2>&1
-        last=""   # repaint the waiting screen after cage hands the console back
+        last=""   # repaint after cage hands the console back
 
         if connected; then
-            # scrcpy stopped while the phone stayed plugged in: if it failed,
-            # say so on the waiting screen.
             if err=$(first_error); then
+                # Desktop failing at once while the phone stays plugged in:
+                # this phone can't do it. Remember that and mirror instead.
+                if [[ $mode == desktop ]] && (( SECONDS - started < 20 )); then
+                    remember_no_desktop "$serial"
+                    desktop=failed
+                    choice=mirror
+                    mode=mirror
+                    notice="This phone couldn't open a Desktop screen, so it's mirroring instead."
+                    continue
+                fi
                 notice="Last session stopped with an error: ${err:0:60}"
             fi
             return
@@ -135,7 +416,7 @@ run_phone() {
         # on, for example) does that for a moment, so wait briefly and start
         # again once. A real unplug just returns to the waiting screen.
         (( restarted )) && return
-        draw "Phone disconnected."
+        draw_message "Phone disconnected."
         if ! timeout 10 adb wait-for-device >/dev/null 2>&1 || ! connected; then
             return
         fi
@@ -143,60 +424,71 @@ run_phone() {
     done
 }
 
-update_line() {
-    if [[ -e /run/phone-dock/update-ready ]]; then
-        echo "  Update downloaded: it will be used next time you power on."
-    fi
-}
-
-last=""
-draw() {   # only redraw when something changes (no flicker)
-    local screen
-    screen=$(
-        printf '\n  PHONE DOCK: %s\n\n  %s\n\n' "${MODE^^}" "$1"
-        if [[ -n $notice ]]; then
-            printf '  %s\n  (Log: %s on the stick)\n\n' "$notice" "$LOG"
+# The chooser, while the phone stays connected. countdown > 0 starts the
+# selected mode when it runs out; any key stops it.
+chooser() {
+    while true; do
+        draw_chooser
+        if read_key 1; then
+            countdown=0
+            case $key in
+                left|right|up|down|tab)
+                    if [[ $desktop != none ]]; then
+                        if [[ $choice == desktop ]]; then choice=mirror; else choice=desktop; fi
+                    fi ;;
+                enter) run_phone "$choice"; return ;;
+                d)     if [[ $desktop != none ]]; then choice=desktop; run_phone desktop; return; fi ;;
+                m)     choice=mirror; run_phone mirror; return ;;
+            esac
+        elif (( countdown > 0 )); then
+            (( countdown-- ))
+            if (( countdown == 0 )); then run_phone "$choice"; return; fi
         fi
-        printf '  [D] DeX   [M] Mirror   Power button: shut down\n\n'
-        update_line
-    )
-    [[ $screen == "$last" ]] && return
-    last=$screen
-    clear
-    printf '%s\n' "$screen"
+        connected || return
+    done
 }
 
-setterm --cursor off 2>/dev/null || true
+main() {
+    local auto=1 known=""
+    notice=""
+    name=""
+    desktop=none
+    choice=mirror
+    countdown=0
+    mkdir -p "$LOG_DIR"
+    setterm --cursor off 2>/dev/null || true
+    RES=$(native_res)
+    DPI=${DPI:-$(pick_dpi "$RES")}
+    MAX_FPS=${MAX_FPS:-$(pick_fps)}
+    VERSION=$(image_version)
 
-auto=1   # start automatically on plug-in
-while true; do
-    case $(phone_state) in
-        device)
-            if (( auto )); then
-                auto=0          # once per plug-in, never in a loop
-                run_phone
+    while true; do
+        phone_state
+        case $state in
+            device)
+                if [[ $serial != "$known" ]]; then
+                    phone_info
+                    known=$serial
+                fi
+                if (( auto )); then countdown=$COUNTDOWN; auto=0; else countdown=0; fi
+                chooser
                 continue
-            fi
-            draw "Phone connected. Press D or M to start."
-            ;;
-        unauthorized)
-            auto=1
-            draw "Phone found: tap Allow on it (and tick 'Always allow from this computer')."
-            ;;
-        offline)
-            auto=1
-            draw "Phone found, waiting for it to respond..."
-            ;;
-        *)
-            auto=1
-            draw "Plug in your phone. (Nothing happens? Check that USB debugging is on.)"
-            ;;
-    esac
-
-    if read -rsn1 -t 2 key; then
-        case ${key,,} in
-            d) MODE=dex;    connected && run_phone ;;
-            m) MODE=mirror; connected && run_phone ;;
+                ;;
+            unauthorized)
+                draw_waiting "Tap Allow on your phone" \
+                    "Tick 'Always allow from this computer' so it only asks once." ;;
+            offline)
+                draw_waiting "Phone found, waiting for it to respond..." "" ;;
+            *)
+                draw_waiting "Plug in your phone" \
+                    "Nothing happening? Turn on USB debugging on the phone." ;;
         esac
-    fi
-done
+        auto=1
+        known=""
+        name=""
+        read_key 2 || true
+    done
+}
+
+# PHONE_LOOP_TEST=1 loads the functions without starting (for testing).
+[[ ${PHONE_LOOP_TEST:-0} == 1 ]] || main

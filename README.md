@@ -83,9 +83,39 @@ All in Settings, with Developer options turned on:
    straight away, and the phone does not switch USB modes in the middle of a
    session (which would restart it).
 4. **Auto Blocker** (Security and privacy) off: it blocks USB debugging.
+   (Samsung only; other phones skip this step.)
 
-During a session, left Alt and the Windows/Command key go to DeX. scrcpy's
-own shortcuts use right Ctrl or right Command.
+## Using it
+
+While the stick starts, a progress bar shows how far along it is (the very
+first start takes longer: it sets up the stick). Then plug in the phone: its
+name appears, with two choices.
+
+- **Desktop**: a separate desktop on the computer's screen while the phone
+  keeps its own. Starts by itself after 5 seconds where it is Samsung DeX.
+- **Mirror**: the phone's own screen; the phone's display turns off meanwhile.
+
+Arrow keys or Tab choose, Enter starts, D and M start either one directly.
+**Right Ctrl+Q** (right Command+Q on a Mac) ends a session and comes back
+here; unplugging does too. During a session, left Alt and the
+Windows/Command key go to the phone, for its own shortcuts.
+
+## Which phones work
+
+Any Android phone with USB debugging; Mirror works on all of them (sound
+needs Android 11 or newer).
+
+Desktop depends on the phone:
+
+| Phone | Desktop |
+| --- | --- |
+| Samsung with One UI 8 (Android 16) or newer | Samsung DeX, the default |
+| Other phones with Android 10 or newer | Experimental: not every phone can do it; Mirror is the default |
+| Android 9 or older | Not available |
+
+If Desktop fails on a phone, the stick switches to Mirror, says so, and
+remembers that phone so Mirror is its default from then on. If Desktop
+starts but stays blank, press Right Ctrl+Q and choose Mirror.
 
 ## Licensing
 

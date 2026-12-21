@@ -1,0 +1,27 @@
+[Unit]
+Description=Phone dock: boot progress screen
+Documentation=file:/usr/lib/phone-dock/boot-splash
+# Start as early as the main system allows (right after the initrd) and draw
+# on screen one until the kiosk takes over: getty@tty1 stops this unit just
+# before it starts (see its drop-in).
+DefaultDependencies=no
+After=systemd-journald.socket
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=/dev/tty1
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/phone-dock/boot-splash
+StandardInput=null
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=no
+TTYVHangup=no
+# The script draws 100% and exits on SIGTERM; don't wait long for it.
+TimeoutStopSec=2s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=sysinit.target
