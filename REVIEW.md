@@ -5,11 +5,17 @@ real hardware. The design doc ("Phone dock OS design") carries the full design.
 
 ## Status (2026-12-22)
 
-- CI builds, checks and boots the image in a VM; releases v202612210043 and
-  v202612211115 are published and signed with the release key.
-- The stick boots on real hardware and runs DeX from the S23 Ultra.
-- Not yet tried on hardware: a self-update over tethering, and rounds 3 and 4
-  (until a release after pull request #3 reaches a stick).
+- CI builds, checks and boots the image in a VM. Releases, all signed with the
+  release key: v202612210043 (rounds 1-2), v202612211115 (round 3) and
+  v202612220720 (round 4). The scheduled build on 2026-12-21 found nothing
+  changed and published nothing, as intended.
+- A stick written from v202612210043 booted on real hardware and worked with
+  the S23 Ultra.
+- Not yet tried on hardware: rounds 3 and 4, and a self-update. A stick on an
+  older release, tethered with the phone on Wi-Fi, should pick up the newest
+  one, which tests both at once.
+- Each update downloads about 510 MB (the 419 MB /usr image and the 90 MB
+  boot image); the stick image is 495 MB compressed.
 
 ## Round 1: first build (2026-12-20)
 
@@ -87,8 +93,8 @@ image.
 ## To test on real hardware
 
 - **Self-update over tethering** (the first real test of the GitHub Releases
-  download): phone tethered and on Wi-Fi, "Update ready" within about 15
-  minutes, the new version after a restart.
+  download): phone tethered and on Wi-Fi, "Update ready" in the status bar
+  once about 510 MB has downloaded, the new version after a restart.
 - Battery alerts on the S23: do they pop up after the Shell setting, and
   what is the exact menu path? Beeps audible during a DeX session with
   sound playing? Screen flash visible?
