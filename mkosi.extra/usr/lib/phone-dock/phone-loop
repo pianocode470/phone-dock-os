@@ -6,9 +6,13 @@
 #   Plug in a phone    -> its name shows; the default mode starts in 5 seconds
 #   Arrows / Tab        -> pick Desktop or Mirror (stops the countdown)
 #   Enter, or D / M     -> start now
+#   S                   -> Settings (battery alerts, auto-start countdown)
 #   Right Ctrl+Q        -> end a session (right Command+Q on a Mac)
 #   Unplug              -> back to the waiting screen
 #   Power button        -> shut down (handled by systemd-logind)
+#
+# A battery watcher (battery-watch) runs alongside, sending the laptop's
+# battery level and low-battery alerts to the phone.
 #
 # Desktop: Samsung DeX on Samsung phones with One UI 8 (Android 16) or newer;
 # experimental elsewhere (Android 10+). If Desktop fails on a phone, it
@@ -22,13 +26,17 @@ shopt -s extglob
 export LC_ALL=C.UTF-8
 
 # Optional overrides for testing, kept on the writable root partition:
-#   DPI=200   MAX_FPS=30   COUNTDOWN=5
+#   DPI=200   MAX_FPS=30
 CONF=/etc/phone-dock.conf
 DPI=""
 MAX_FPS=""
-COUNTDOWN=5
 # shellcheck source=/dev/null
 [[ -r $CONF ]] && . "$CONF"
+
+# Settings (from the Settings screen) and battery reading, shared with
+# battery-watch.
+# shellcheck source=lib.sh
+. "${PHONE_DOCK_LIB:-/usr/lib/phone-dock/lib.sh}"
 
 export SDL_VIDEODRIVER=wayland   # scrcpy talks to cage directly, no X layer
 export SDL_AUDIODRIVER=alsa      # no sound server
@@ -242,6 +250,8 @@ draw() {
 
     printf -v out '%s\e[%d;1H%s%s%s' "$out" $(( rows - 1 )) "$DIM" "$rule" "$OFF"
     printf -v out '%s\e[%d;2H%s' "$out" "$rows" "$status_left"
+    # If both sides don't fit, the left side (network, battery) wins.
+    (( $(vislen "$status_left") + $(vislen "$status_right") + 4 > cols )) && status_right=""
     len=$(vislen "$status_right")
     printf -v out '%s\e[%d;%dH%s' "$out" "$rows" $(( cols - len - 1 )) "$status_right"
 
@@ -251,7 +261,27 @@ draw() {
 }
 
 status_left() {
-    if tethered; then echo "${OK}•${OFF} Tethered"; else echo "${DIM}•${OFF} No network"; fi
+    local net
+    if tethered; then net="${OK}•${OFF} Tethered"; else net="${DIM}•${OFF} No network"; fi
+    if battery_read; then
+        local -a levels
+        local text
+        term_size
+        # Narrow screens: just the percentage and whether it's charging.
+        if (( cols < 80 )); then
+            text="$bat_pct%"
+            [[ $bat_state == discharging ]] || text+=" · ${bat_state/plugged/plugged in}"
+        else
+            text=$(battery_text)
+        fi
+        read -ra levels <<< "$(alert_levels)"
+        if [[ $bat_state == discharging ]] && (( ${#levels[@]} && bat_pct <= levels[0] )); then
+            net+="    ${WARN}Battery $text$OFF"
+        else
+            net+="    ${DIM}Battery$OFF $text"
+        fi
+    fi
+    echo "$net"
 }
 
 status_right() {
@@ -276,6 +306,7 @@ draw_waiting() {
     local message=$1 hint=$2
     body=("${phone_icon[@]}" "" "$BOLD$message$OFF" "" "$DIM$hint$OFF")
     [[ -n $notice ]] && body+=("" "$WARN$notice$OFF")
+    body+=("" "" "${DIM}S settings$OFF")
     draw "" "$(status_left)" "$(status_right)"
 }
 
@@ -326,14 +357,105 @@ draw_chooser() {
         none)         body+=("" "${DIM}This phone can't do Desktop (it needs Android 10 or newer).$OFF") ;;
     esac
     [[ -n $notice ]] && body+=("" "$WARN$notice$OFF")
-    body+=("" "${DIM}← → choose · Enter start · Right Ctrl+Q ends a session$OFF")
+    body+=("" "${DIM}← → choose · Enter start · S settings$OFF"
+           "${DIM}During a session, Right Ctrl+Q comes back here$OFF")
     draw "$name" "$(status_left)" "$(status_right)"
+}
+
+# --- Settings screen -------------------------------------------------------
+
+declare -A SETTINGS_LABELS=([alert1]="First alert" [alert2]="Second alert" [alert3]="Last alert"
+    [repeat]="Repeat below last" [beep]="Beep on laptop" [flash]="Flash laptop screen"
+    [phone_step]="Updates on phone" [countdown]="Auto-start after")
+
+# How a setting's value reads on screen.
+setting_text() {
+    local key=$1 v=${SET[$1]}
+    case $key in
+        alert*)     if (( v )); then echo "$v%"; else echo "Off"; fi ;;
+        repeat)     if (( v )); then echo "every $v min"; else echo "Off"; fi ;;
+        beep|flash) if (( v )); then echo "On"; else echo "Off"; fi ;;
+        phone_step) if (( v )); then echo "every $v%"; else echo "Alerts only"; fi ;;
+        countdown)  if (( v )); then echo "$v s"; else echo "Off"; fi ;;
+    esac
+}
+
+# Step setting $1 one option up (+1) or down (-1), stopping at the ends.
+setting_step() {
+    local -a opts
+    local i
+    read -ra opts <<< "$(settings_options "$1")"
+    for (( i = 0; i < ${#opts[@]}; i++ )); do
+        [[ ${opts[i]} == "${SET[$1]}" ]] && break
+    done
+    (( i += $2 ))
+    (( i < 0 )) && i=0
+    (( i >= ${#opts[@]} )) && i=$(( ${#opts[@]} - 1 ))
+    SET[$1]=${opts[i]}
+}
+
+# Pad to the settings block's width, so its lines line up when centred.
+# (Counted in characters: printf's widths count bytes, and › ‹ are 3 each.)
+pad() {
+    local n=$(( 46 - ${#1} ))
+    printf '%s%*s' "$1" $(( n > 0 ? n : 0 )) ''
+}
+
+draw_settings() {
+    local i key line
+    body=()
+    if ! battery_read; then
+        body+=("$DIM$(pad "This computer has no battery, so alerts are off.")$OFF" "")
+    fi
+    body+=("$DIM$(pad "  Laptop battery alerts")$OFF" "$(pad "")")
+    for (( i = 0; i < ${#SETTINGS_KEYS[@]}; i++ )); do
+        key=${SETTINGS_KEYS[i]}
+        if [[ $key == countdown ]]; then
+            body+=("$(pad "")" "$DIM$(pad "  Start-up")$OFF" "$(pad "")")
+        fi
+        if (( i == setting_row )); then
+            printf -v line '› %-22s‹ %s ›' "${SETTINGS_LABELS[$key]}" "$(setting_text "$key")"
+            body+=("$ACC$(pad "  $line")$OFF")
+        else
+            printf -v line '  %-22s  %s' "${SETTINGS_LABELS[$key]}" "$(setting_text "$key")"
+            body+=("$(pad "  $line")")
+        fi
+    done
+    body+=("$(pad "")" "$DIM$(pad "  ↑ ↓ choose · ← → change · Esc back")$OFF")
+
+    # Small screens: drop the spacer lines if the list doesn't fit.
+    term_size
+    if (( ${#body[@]} > rows - 4 )); then
+        local -a tight=()
+        for line in "${body[@]}"; do
+            [[ $line == *[![:space:]]* ]] && tight+=("$line")
+        done
+        body=("${tight[@]}")
+    fi
+    draw "Settings" "$(status_left)" "$(status_right)"
+}
+
+# Settings screen: changes are saved at once (the watcher picks them up).
+settings_screen() {
+    setting_row=0
+    last=""
+    while true; do
+        draw_settings
+        read_key 2 || continue
+        case $key in
+            up)    (( setting_row > 0 )) && (( setting_row-- )) ;;
+            down|tab) (( setting_row < ${#SETTINGS_KEYS[@]} - 1 )) && (( setting_row++ )) ;;
+            left)  setting_step "${SETTINGS_KEYS[setting_row]}" -1; settings_save ;;
+            right) setting_step "${SETTINGS_KEYS[setting_row]}" 1; settings_save ;;
+            esc|enter|s) last=""; return ;;
+        esac
+    done
 }
 
 # --- Input ------------------------------------------------------------------
 
 # Wait up to $1 seconds for a key. Sets key to left, right, up, down, tab,
-# enter, d, m or other; returns false on timeout.
+# enter, esc, d, m, s or other; returns false on timeout.
 read_key() {
     local k rest
     IFS= read -rsn1 -t "$1" k || return 1
@@ -345,12 +467,14 @@ read_key() {
                 '[D') key=left ;;
                 '[A') key=up ;;
                 '[B') key=down ;;
+                '')   key=esc ;;
                 *)    key=other ;;
             esac ;;
         '')     key=enter ;;
         $'\t')  key=tab ;;
         [dD])   key=d ;;
         [mM])   key=m ;;
+        [sS])   key=s ;;
         *)      key=other ;;
     esac
 }
@@ -439,6 +563,7 @@ chooser() {
                 enter) run_phone "$choice"; return ;;
                 d)     if [[ $desktop != none ]]; then choice=desktop; run_phone desktop; return; fi ;;
                 m)     choice=mirror; run_phone mirror; return ;;
+                s)     settings_screen ;;
             esac
         elif (( countdown > 0 )); then
             (( countdown-- ))
@@ -461,6 +586,11 @@ main() {
     DPI=${DPI:-$(pick_dpi "$RES")}
     MAX_FPS=${MAX_FPS:-$(pick_fps)}
     VERSION=$(image_version)
+    settings_load
+
+    # The battery watcher runs alongside (it keeps a single copy itself).
+    "${BATTERY_WATCH:-/usr/lib/phone-dock/battery-watch}" &
+    trap 'kill $! 2>/dev/null' EXIT
 
     while true; do
         phone_state
@@ -470,7 +600,7 @@ main() {
                     phone_info
                     known=$serial
                 fi
-                if (( auto )); then countdown=$COUNTDOWN; auto=0; else countdown=0; fi
+                if (( auto )); then countdown=${SET[countdown]}; auto=0; else countdown=0; fi
                 chooser
                 continue
                 ;;
@@ -486,7 +616,7 @@ main() {
         auto=1
         known=""
         name=""
-        read_key 2 || true
+        if read_key 2 && [[ $key == s ]]; then settings_screen; fi
     done
 }
 
