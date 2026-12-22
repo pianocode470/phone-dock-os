@@ -84,6 +84,12 @@ All in Settings, with Developer options turned on:
    session (which would restart it).
 4. **Auto Blocker** (Security and privacy) off: it blocks USB debugging.
    (Samsung only; other phones skip this step.)
+5. **Let the laptop battery alerts pop up** (optional but recommended):
+   in the phone's notification settings, find **Shell**, open its
+   **Shell command** category and turn on pop-up style. Without it the
+   alerts still arrive, with a sound, but don't pop up. This one setting
+   covers the regular battery updates too, which is why those only come
+   every 10% by default.
 
 ## Using it
 
@@ -95,10 +101,32 @@ name appears, with two choices.
   keeps its own. Starts by itself after 5 seconds where it is Samsung DeX.
 - **Mirror**: the phone's own screen; the phone's display turns off meanwhile.
 
-Arrow keys or Tab choose, Enter starts, D and M start either one directly.
+Arrow keys or Tab choose, Enter starts, D and M start either one directly,
+and S opens Settings.
 **Right Ctrl+Q** (right Command+Q on a Mac) ends a session and comes back
 here; unplugging does too. During a session, left Alt and the
 Windows/Command key go to the phone, for its own shortcuts.
+
+## Laptop battery
+
+The status bar shows the laptop's battery. During a session the phone gets
+it too, as a "Laptop battery" notification (in DeX's notification area, or
+the status bar in Mirror), updated every 10% and when the charger is plugged
+in or out.
+
+At each alert level (20%, 10% and 5% by default), while on battery:
+
+- a separate "Laptop battery low" alert on the phone
+- three beeps from the laptop's speakers
+- the laptop screen dims and brightens three times
+
+Below the last level the alert repeats every 2 minutes until the charger is
+plugged in. The stick never shuts itself down.
+
+All of this can be changed under **Settings** (S): each alert level (off or
+5-50%), the repeat (off or every 1, 2 or 5 minutes), the beep, the flash,
+how often the phone gets updates (every 5%, every 10% or alerts only), and
+the auto-start countdown. Settings are kept on the stick and survive updates.
 
 ## Which phones work
 

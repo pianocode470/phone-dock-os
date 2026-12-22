@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Phone dock: laptop battery watcher. phone-loop starts it in the background
+# of the kiosk's session, so it runs as the kiosk user (no root):
+#
+#   - keeps a "Laptop battery" notification on the phone up to date (every
+#     5% or 10%, and when the charger is plugged in or out; set in Settings)
+#   - at each alert level (20/10/5% by default), while on battery: a separate
+#     alert on the phone, three beeps from the laptop speakers, and the
+#     laptop screen dimming and brightening three times
+#   - below the last level, repeats the alert (every 2 minutes by default)
+#     until the charger is plugged in
+#
+# Settings are re-read every round, so changes apply within seconds.
+# Notifications use Android's "cmd notification post" over adb; the screen
+# flash uses logind's SetBrightness, allowed for the active session's user.
+set -u
+export LC_ALL=C.UTF-8
+# shellcheck source=lib.sh
+. "${PHONE_DOCK_LIB:-/usr/lib/phone-dock/lib.sh}"
+
+ROUND=${ROUND:-15}               # seconds between checks
+MINUTE=${MINUTE:-60}             # seconds in a "minute" of the repeat setting (tests shorten it)
+
+# Quote a string for the phone's shell (adb shell joins its arguments).
+q() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+
+# Serial of the first phone that has allowed this computer, or nothing.
+phone_serial() {
+    local s t
+    while IFS=$'\t' read -r s t; do
+        if [[ -n $s && $t == device ]]; then echo "$s"; return; fi
+    done < <(timeout 5 adb devices 2>/dev/null)
+}
+
+# post SERIAL TAG TITLE TEXT ICON: a new notification, or an update of the
+# one with the same tag. Falls back to the default icon if Android refuses ours.
+post() {
+    local serial=$1 tag=$2 title=$3 text=$4 icon=$5 out
+    out=$(timeout 10 adb -s "$serial" shell \
+        "cmd notification post -i $(q "$icon") -t $(q "$title") $(q "$tag") $(q "$text")" 2>&1)
+    if [[ $out == *Exception* || $out == *Error* ]]; then
+        timeout 10 adb -s "$serial" shell \
+            "cmd notification post -t $(q "$title") $(q "$tag") $(q "$text")" >/dev/null 2>&1
+    fi
+}
+
+# Three short beeps (1 kHz square wave, 8 kHz unsigned 8-bit PCM) via aplay.
+beep() {
+    for _ in 1 2 3; do
+        printf '\xc0\xc0\xc0\xc0\x40\x40\x40\x40%.0s' {1..150}   # 0.15 s tone
+        printf '\x80%.0s' {1..800}                                # 0.1 s pause
+    done | timeout 5 aplay -q -t raw -f U8 -r 8000 -c 1 2>/dev/null
+}
+
+set_brightness() {
+    busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto \
+        org.freedesktop.login1.Session SetBrightness ssu backlight "$1" "$2" >/dev/null 2>&1
+}
+
+# Dim and brighten the laptop screen three times, then restore it.
+flash() {
+    local dev name max cur other
+    for dev in "$BACKLIGHT_DIR"/*; do
+        [[ -r $dev/max_brightness ]] && break
+    done
+    [[ -r ${dev:-}/max_brightness ]] || return 0
+    name=${dev##*/}
+    max=$(read_sys "$dev/max_brightness")
+    cur=$(read_sys "$dev/brightness")
+    [[ $max =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]] || return 0
+    # Go dark if the screen is bright, bright if it is dim.
+    if (( cur > max / 4 )); then other=$(( max / 20 )); else other=$(( max / 2 )); fi
+    (( other < 1 )) && other=1
+    for _ in 1 2 3; do
+        set_brightness "$name" "$other"; sleep 0.3
+        set_brightness "$name" "$cur";   sleep 0.3
+    done
+}
+
+raise_alert() {
+    local level=$1 serial=$2 text
+    if (( bat_min )); then
+        text="About $(fmt_minutes "$bat_min") left. Plug in the charger."
+    else
+        text="Plug in the charger."
+    fi
+    # One notification per level: a repeat replaces it (and alerts again).
+    [[ -n $serial ]] && post "$serial" "dock-battery-alert-$level" \
+        "Laptop battery low: $bat_pct%" "$text" "@android:drawable/ic_lock_idle_low_battery" &
+    (( SET[beep] )) && beep &
+    (( SET[flash] )) && flash &
+    wait
+}
+
+# One watcher per boot, even if phone-loop restarts.
+exec 9> "${XDG_RUNTIME_DIR:-/tmp}/phone-dock-battery.lock"
+flock -n 9 || exit 0
+
+battery_read || exit 0   # no battery (a desktop PC): nothing to watch
+
+declare -A fired=()
+last_alert=0      # when the last alert went off
+shown=""          # what the status notification last said, by state and step
+shown_to=""       # which phone it went to
+
+while true; do
+    settings_load
+    if ! battery_read; then sleep "$ROUND"; continue; fi
+    now=$(printf '%(%s)T' -1)
+    serial=$(phone_serial)
+    read -ra levels <<< "$(alert_levels)"
+
+    if [[ $bat_state == discharging ]]; then
+        # The most severe level crossed (levels run highest to lowest).
+        hit=0
+        for l in "${levels[@]}"; do (( bat_pct <= l )) && hit=$l; done
+        if (( hit )); then
+            if [[ -z ${fired[$hit]:-} ]]; then
+                for l in "${levels[@]}"; do (( bat_pct <= l )) && fired[$l]=1; done
+                raise_alert "$hit" "$serial"
+                last_alert=$now
+            elif (( hit == levels[${#levels[@]} - 1] && SET[repeat] > 0 &&
+                    now - last_alert >= SET[repeat] * MINUTE )); then
+                raise_alert "$hit" "$serial"
+                last_alert=$now
+            fi
+        fi
+    else
+        fired=()   # on the charger: alerts start over
+    fi
+
+    # Status notification: on a new phone, a charger change or a new step.
+    if (( SET[phone_step] )) && [[ -n $serial ]]; then
+        key="$bat_state:$(( bat_pct / SET[phone_step] ))"
+        if [[ $key != "$shown" || $serial != "$shown_to" ]]; then
+            if [[ $bat_state == discharging ]]; then icon=@android:drawable/ic_lock_power_off
+            else icon=@android:drawable/ic_lock_idle_charging; fi
+            post "$serial" dock-battery "Laptop battery" "$(battery_text)" "$icon"
+            shown=$key
+            shown_to=$serial
+        fi
+    elif [[ -z $serial ]]; then
+        shown_to=""   # next phone gets a fresh status
+    fi
+
+    sleep "$ROUND"
+done

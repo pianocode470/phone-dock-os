@@ -43,8 +43,27 @@ allowlist, as planned: 265 packages, a 576 MB compressed /usr partition and a
   vt.global_cursor_default=0 and fbcon=font:TER16x32 (Arch's kernels include
   the Terminus 16x32 font but only pick it above 1920x1080).
 
+## Round 4: laptop battery alerts and Settings (2026-12-22)
+
+- **battery-watch:** runs as the kiosk user in the background of its
+  session (started by phone-loop, one copy kept by flock). Posts a "Laptop
+  battery" notification to the phone with `cmd notification post` (Android's
+  "Shell command" channel, default importance) every 10% and on charger
+  changes; at each alert level (20/10/5% by default) a separate alert, three
+  beeps (aplay, 1 kHz square wave) and three screen dims (logind
+  SetBrightness on the session); repeats below the last level every 2 min.
+  No auto-shutdown.
+- **Settings screen (S):** alert levels, repeat, beep, flash, phone update
+  step, auto-start countdown. Stored in /var/lib/kiosk/settings.conf, parsed
+  strictly as key=number against fixed lists, never run.
+- **Status bar:** battery level and time left (yellow at or below the first
+  alert level); shortened on narrow screens.
+
 ## To test on real hardware
 
+- Battery alerts on the S23: do they pop up after the Shell setting, and
+  what is the exact menu path? Beeps audible during a DeX session with
+  sound playing? Screen flash visible?
 - Boot progress screen: shows, moves, and hands over cleanly to the phone screen.
 - Phone screen at the larger font: readable, nothing cut off.
 - A non-Samsung phone (Desktop experimental, Mirror default).
