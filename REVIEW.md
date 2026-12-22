@@ -1,10 +1,23 @@
 # Review notes
 
-The first CI build (2026-12-20) built cleanly and stopped at the package
-allowlist, as planned: 265 packages, a 576 MB compressed /usr partition and a
-668 MB stick image.
+What changed in each round, what is still to decide, and what needs testing on
+real hardware. The design doc ("Phone dock OS design") carries the full design.
 
-## Round 2: scrcpy reliability (2026-12-20)
+## Status (2026-12-22)
+
+- CI builds, checks and boots the image in a VM; releases v202612210043 and
+  v202612211115 are published and signed with the release key.
+- The stick boots on real hardware and runs DeX from the S23 Ultra.
+- Not yet tried on hardware: a self-update over tethering, and rounds 3 and 4
+  (until a release after pull request #3 reaches a stick).
+
+## Round 1: first build (2026-12-20)
+
+The first CI build built cleanly and stopped at the package allowlist, as
+planned: 265 packages, a 576 MB compressed /usr partition and a 668 MB stick
+image.
+
+## Round 2: scrcpy reliability and CI fixes (2026-12-20)
 
 - **GPU video decoding.** scrcpy 5.1 uses VA-API automatically when a driver is
   installed and falls back to the CPU otherwise. Added `libva-intel-driver`
@@ -24,6 +37,18 @@ allowlist, as planned: 265 packages, a 576 MB compressed /usr partition and a
 - **Fixed:** `update-gate` called grep, which the stick does not have, so the
   Wi-Fi check could never pass and updates would never download. CI now checks
   that every program the scripts call is in the image.
+- **Licenses:** 26 packages with "custom" or `LicenseRef-` labels reviewed by
+  hand; all allow commercial use (`ci/license-exceptions.txt`).
+- **No radios, for real:** `cfg80211` came back as a dependency of
+  `rtl8723bs` (a Wi-Fi driver in drivers/staging) and `batman-adv` (Wi-Fi
+  mesh). Both folders are excluded now, and CI names the module that pulls a
+  radio stack back in.
+- **Root locked** (`RootPassword=hashed:!*`), checked by CI (only "locked" or
+  "not locked" is recorded).
+- **Boot test fixes:** mkosi's VM console is hvc0, so the test no longer adds
+  `console=ttyS0`; the health check also runs on every normal boot (it was
+  only pulled in by boot-complete.target, which needs a boot counter); a
+  failed boot test prints the end of the VM console.
 
 ## Round 3: full-screen screens and any Android phone (2026-12-21)
 
@@ -61,6 +86,9 @@ allowlist, as planned: 265 packages, a 576 MB compressed /usr partition and a
 
 ## To test on real hardware
 
+- **Self-update over tethering** (the first real test of the GitHub Releases
+  download): phone tethered and on Wi-Fi, "Update ready" within about 15
+  minutes, the new version after a restart.
 - Battery alerts on the S23: do they pop up after the Shell setting, and
   what is the exact menu path? Beeps audible during a DeX session with
   sound playing? Screen flash visible?
@@ -75,44 +103,43 @@ allowlist, as planned: 265 packages, a 576 MB compressed /usr partition and a
   "Video decoding: vaapi", or a line saying it fell back to software.
 - `--keyboard=uhid` against the default, for DeX shortcuts and symbols
   (quickest to try on Omarchy first).
+- The Wi-Fi check (`cmd wifi status`, "connected to") on the S23.
+- An AMD laptop: does the screen still come up through the firmware framebuffer?
 
-## Where this differs from the design doc
+## Decisions still open
 
-1. **The A/B slots hold `/usr`, not a whole root.** This is systemd's
-   recommended layout and what ParticleOS uses: the entire OS lives in the
-   read-only `/usr` partition, and the doc's "Data" partition is the root
-   filesystem (`/etc` and `/var`), created on first boot. Behavior is the same.
-2. **Three packages beyond the doc's list:** `e2fsprogs` (formats the data
-   partition on first boot), `ca-certificates` (HTTPS for update downloads) and
-   `gnupg` (systemd-sysupdate checks release signatures with gpg).
-3. **AMD GPU drivers are left out of the image.** They cannot work without
-   firmware anyway; without them, AMD machines may still show the screen through
-   the basic firmware framebuffer. Worth testing on an AMD laptop.
-4. **CPU microcode is not included.** It is a closed firmware blob, so the
-   no-firmware rule excludes it, but it carries CPU security fixes. Your call:
-   keep the rule, or allow `intel-ucode` / `amd-ucode` as an exception.
-
-## Decisions still open (marked in the files)
-
-- `update-gate`: the adb command that tells whether the phone is on Wi-Fi.
-- `sysupdate.d/*.transfer`: GitHub Releases of pianocode470/phone-dock-os as
-  the download source; whether its redirects work with systemd-sysupdate.
-- `repart.d/10-usr.conf`, `20-usr-b.conf`: 2 GB per slot is a placeholder
-  until the first image is measured (the stick then needs 8 GB or more).
-- `ci/size-budget.txt`: set after the first build.
-- Signing in CI (secrets) versus on your own machine.
-- Repo license: Apache-2.0 (chosen).
+- **Slimming pass:** most of the 271 packages come from Arch's full ffmpeg
+  (encoders, Blu-ray, Vulkan, Python via VapourSynth). Options: prune with a
+  check that every library scrcpy, cage and adb load stays, or build a minimal
+  ffmpeg from upstream source in CI. This also sets the size budget
+  (`ci/size-budget.txt`, report-only for now) and the slot size (2 GB each).
+- **CPU microcode:** a closed firmware blob, so the no-firmware rule excludes
+  it, but it carries CPU security fixes. Keep the rule, or allow
+  `intel-ucode` / `amd-ucode` as an exception.
+- **LGPL files:** ten files adapted from ParticleOS (partition, update and
+  first-boot config, plus two build scripts) stay LGPL-2.1-or-later; they
+  could be rewritten so the repo is Apache-2.0 only.
+- **nftables** default-deny firewall: one more package for defence in depth.
+- **USBGuard:** allow keyboards present at boot, ask before accepting new ones
+  (against devices pretending to be keyboards).
+- **USB drives on the computer:** not opened today. Options discussed: copy
+  files to the phone over adb (no new software), or a small file server on
+  the tether link for live browsing in My Files.
 
 ## Suggested reading order
 
 1. `mkosi.conf`: packages, kernel modules, what gets stripped.
-2. `mkosi.extra/usr/lib/phone-dock/phone-loop`: the kiosk itself.
-3. `mkosi.extra/usr/lib/phone-dock/update-gate` and `sysupdate.d/`: updates.
-4. `mkosi.extra/usr/lib/repart.d/`: what happens on first boot.
-5. `.github/workflows/build.yml` and `ci/`: the checks before publishing.
+2. `mkosi.extra/usr/lib/phone-dock/phone-loop`: the phone screen and sessions.
+3. `mkosi.extra/usr/lib/phone-dock/lib.sh` and `battery-watch`: settings and
+   battery alerts.
+4. `mkosi.extra/usr/lib/phone-dock/boot-splash`: the boot progress screen.
+5. `mkosi.extra/usr/lib/phone-dock/update-gate` and `sysupdate.d/`: updates.
+6. `mkosi.extra/usr/lib/repart.d/`: what happens on first boot.
+7. `.github/workflows/build.yml` and `ci/`: the checks before publishing.
 
 ## Needs a current systemd
 
 The layout relies on recent systemd features (`root=dissect`, `L?` lines in
-tmpfiles). Arch ships current systemd, so this is fine; it is the reason the
-build uses an Arch tools tree instead of the CI runner's own tools.
+tmpfiles, the Android debugging uaccess rule from 258). Arch ships current
+systemd, so this is fine; it is the reason the build uses an Arch tools tree
+instead of the CI runner's own tools.
